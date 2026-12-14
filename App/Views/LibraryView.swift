@@ -4,6 +4,9 @@ import SwiftUI
 /// straight away, then refreshes it.
 struct LibraryView: View {
 	@Environment(GFNAccountStore.self) private var accounts
+	@Environment(SettingsStore.self) private var settings
+	@Environment(GameSettingsStore.self) private var gameSettings
+	@Environment(BitrateMemory.self) private var bitrateMemory
 	@Environment(\.horizontalSizeClass) private var sizeClass
 	@State private var games: [GFNGame] = GFNLibrary.cached()
 	@State private var loading = false
@@ -137,9 +140,23 @@ struct LibraryView: View {
 					playing = Playing(game: game, variant: variant)
 				}
 			}
-			.fullScreenCover(item: $playing) { playing in
-				OrientationLockedStreamView(game: playing.game, variant: playing.variant)
+		}
+		.onChange(of: playing?.id) { _, newId in
+			guard let newId, let session = playing, session.id == newId else {
+				StreamSessionPresenter.dismissIfPresented()
+				return
 			}
+			StreamSessionPresenter.present(
+				game: session.game,
+				variant: session.variant,
+				accounts: accounts,
+				settings: settings,
+				gameSettings: gameSettings,
+				bitrateMemory: bitrateMemory
+			)
+		}
+		.onReceive(NotificationCenter.default.publisher(for: .streamSessionEndRequested)) { _ in
+			playing = nil
 		}
 		.task {
 			guard !loading else { return }

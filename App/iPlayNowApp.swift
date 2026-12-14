@@ -7,6 +7,10 @@ let log = AppLog(subsystem: logSubsystem, category: "app")
 extension Notification.Name {
 	/// Posted when the stream should refresh controller motion from the window scene orientation.
 	static let sceneInterfaceOrientationDidChange = Notification.Name("iplaynow.sceneInterfaceOrientationDidChange")
+	/// Posted when hinge fold state or window geometry relevant to streaming changes.
+	static let deviceFoldStateDidChange = Notification.Name("iplaynow.deviceFoldStateDidChange")
+	/// Stream UI requested dismissal (UIKit modal presenter).
+	static let streamSessionEndRequested = Notification.Name("iplaynow.streamSessionEndRequested")
 }
 
 @main
@@ -153,7 +157,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	static func windowSizeChanged(_ size: CGSize) {
 		guard size.width > 0, size.height > 0 else { return }
 		DeviceLayout.noteWindowSize(size, scene: DeviceLayout.currentScene())
+		hingeOrGeometryChanged()
+	}
+
+	static func hingeOrGeometryChanged() {
 		updateLock()
+		NotificationCenter.default.post(name: .deviceFoldStateDidChange, object: nil)
 	}
 
 	static func effectiveGeometryChanged(
@@ -163,7 +172,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		guard #available(iOS 26.0, *) else { return }
 		guard let size = scene.keyWindow?.bounds.size, size.width > 0, size.height > 0 else { return }
 		DeviceLayout.noteWindowSize(size, scene: scene)
-		updateLock()
+		hingeOrGeometryChanged()
 		let orientationChanged = previousGeometry.interfaceOrientation != scene.effectiveGeometry.interfaceOrientation
 		if orientationChanged {
 			NotificationCenter.default.post(name: .sceneInterfaceOrientationDidChange, object: scene)

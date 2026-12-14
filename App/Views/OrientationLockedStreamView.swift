@@ -2,14 +2,14 @@ import SwiftUI
 
 /// Subclass of `UIHostingController` consulted for streaming orientation lock (iOS 26+).
 final class OrientationLockHostingController<Content: View>: UIHostingController<Content> {
+	@available(iOS 26, *)
 	override var prefersInterfaceOrientationLocked: Bool {
 		AppDelegate.lockOrientation
 	}
 }
 
-/// Container presented by `fullScreenCover`. Forwards
-/// `childForInterfaceOrientationLock` to the hosting controller so UIKit consults
-/// its lock preference (TN3192 / `prefersInterfaceOrientationLocked`).
+/// UIKit full-screen modal root. Forwards `childForInterfaceOrientationLock` to the hosting
+/// child so UIKit reads `prefersInterfaceOrientationLocked` ([TN3192](https://developer.apple.com/documentation/technotes/tn3192-migrating-your-app-from-the-deprecated-uirequiresfullscreen-key)).
 final class StreamOrientationLockContainerController: UIViewController {
 	let lockHost: OrientationLockHostingController<AnyView>
 
@@ -23,6 +23,7 @@ final class StreamOrientationLockContainerController: UIViewController {
 		fatalError("init(coder:) has not been implemented")
 	}
 
+	@available(iOS 26, *)
 	override var childForInterfaceOrientationLock: UIViewController? {
 		lockHost
 	}
@@ -40,37 +41,12 @@ final class StreamOrientationLockContainerController: UIViewController {
 		])
 		lockHost.didMove(toParent: self)
 	}
-}
 
-struct OrientationLockedStreamView: UIViewControllerRepresentable {
-	let game: GFNGame
-	let variant: GFNGameVariant
-
-	@Environment(GFNAccountStore.self) private var accounts
-	@Environment(SettingsStore.self) private var settings
-	@Environment(GameSettingsStore.self) private var gameSettings
-	@Environment(BitrateMemory.self) private var bitrateMemory
-
-	func makeUIViewController(context: Context) -> StreamOrientationLockContainerController {
-		let controller = StreamOrientationLockContainerController(rootView: AnyView(streamContent))
-		AppDelegate.registerStreamOrientationLockHost(controller)
-		return controller
-	}
-
-	func updateUIViewController(_ uiViewController: StreamOrientationLockContainerController, context: Context) {
-		uiViewController.lockHost.rootView = AnyView(streamContent)
-	}
-
-	static func dismantleUIViewController(_ uiViewController: StreamOrientationLockContainerController, coordinator: ()) {
-		AppDelegate.registerStreamOrientationLockHost(nil)
-	}
-
-	private var streamContent: some View {
-		StreamView(game: game, variant: variant)
-			.environment(accounts)
-			.environment(settings)
-			.environment(gameSettings)
-			.environment(bitrateMemory)
+	override func viewDidDisappear(_ animated: Bool) {
+		super.viewDidDisappear(animated)
+		if isBeingDismissed || navigationController?.isBeingDismissed == true {
+			StreamSessionPresenter.streamContainerWasDismissed(self)
+		}
 	}
 }
 
@@ -86,7 +62,7 @@ struct StreamSceneOrientationBridge: UIViewControllerRepresentable {
 
 final class StreamSceneOrientationBridgeController: UIViewController {
 	override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
-		super.viewWillTransition(to: size, with coordinator)
+		super.viewWillTransition(to: size, with: coordinator)
 		coordinator.animate(alongsideTransition: nil) { _ in
 			NotificationCenter.default.post(name: .sceneInterfaceOrientationDidChange, object: nil)
 		}

@@ -9,7 +9,6 @@ struct StreamView: View {
 	@Environment(GameSettingsStore.self) private var gameSettings
 	@Environment(GFNAccountStore.self) private var accounts
 	@Environment(BitrateMemory.self) private var bitrateMemory
-	@Environment(\.dismiss) private var dismiss
 	@Environment(\.scenePhase) private var scenePhase
 	@State private var session: StreamSession?
 	@State private var showMenu = false
@@ -104,9 +103,16 @@ struct StreamView: View {
 			// Landscape ↔ landscape keeps the same window size; geometry carries the new orientation.
 			update()
 		}
+		.onReceive(NotificationCenter.default.publisher(for: .deviceFoldStateDidChange)) { _ in
+			update()
+		}
 		.background {
-			if #unavailable(iOS 26.0) {
-				StreamSceneOrientationBridge()
+			Group {
+				if #available(iOS 26, *) {
+					Color.clear.frame(width: 0, height: 0)
+				} else {
+					StreamSceneOrientationBridge()
+				}
 			}
 		}
 		.onReceive(NotificationCenter.default.publisher(for: .GCControllerDidConnect)) { _ in refreshControllerPresence() }
@@ -271,7 +277,7 @@ struct StreamView: View {
 	private var controllerChoices: some View {
 		Button("Use virtual controls") { continueWithoutPhysicalController(.auto) }.buttonStyle(.borderedProminent)
 		Button("Start without controls") { continueWithoutPhysicalController(.never) }.buttonStyle(.bordered)
-		Button("Cancel", role: .cancel) { dismiss() }.buttonStyle(.bordered)
+		Button("Cancel", role: .cancel) { endStream() }.buttonStyle(.bordered)
 	}
 
 	private func continueWithoutPhysicalController(_ mode: VirtualControlsMode) {
@@ -281,6 +287,10 @@ struct StreamView: View {
 	}
 
 	// MARK: - Lifecycle
+
+	private func endStream() {
+		NotificationCenter.default.post(name: .streamSessionEndRequested, object: nil)
+	}
 
 	private func refreshControllerPresence() {
 		hasController = ControllerInput.hasSupportedController
@@ -604,7 +614,7 @@ struct StreamView: View {
 			statusCard {
 				ProgressView().controlSize(.large)
 				Text("Connecting to \(game.title)…").font(.headline)
-				Button("Cancel") { dismiss() }.buttonStyle(.bordered)
+				Button("Cancel") { endStream() }.buttonStyle(.bordered)
 			}
 		case .streaming:
 			if session.settings.statsMode != .off && !(showSettingsHint && !showMenuButton) {
@@ -617,7 +627,7 @@ struct StreamView: View {
 				ProgressView().controlSize(.large)
 				Text("Connection lost. Reconnecting…").font(.headline)
 				Text("Attempt \(attempt) of \(StreamSession.maxReconnectAttempts)").foregroundStyle(.secondary)
-				Button("Quit") { dismiss() }.buttonStyle(.bordered)
+				Button("Quit") { endStream() }.buttonStyle(.bordered)
 			}
 		case .ended(let error):
 			statusCard {
@@ -628,7 +638,7 @@ struct StreamView: View {
 					Text("Session ended").font(.headline)
 				}
 				HStack {
-					Button("Close") { dismiss() }.buttonStyle(.bordered)
+					Button("Close") { endStream() }.buttonStyle(.bordered)
 					if session.canReconnect {
 						Button("Reconnect") { session.reconnect() }.buttonStyle(.borderedProminent)
 					} else {
@@ -646,7 +656,7 @@ struct StreamView: View {
 			statusCard {
 				ProgressView().controlSize(.large)
 				Text("Starting \(game.title)…").font(.headline)
-				Button("Cancel") { dismiss() }.buttonStyle(.bordered)
+				Button("Cancel") { endStream() }.buttonStyle(.bordered)
 			}
 		case .queued(let position):
 			statusCard {
@@ -655,13 +665,13 @@ struct StreamView: View {
 				Text("Position \(position)").font(.title.bold()).monospacedDigit()
 				Text("\(game.title) starts when a rig is free. You can leave this screen open.")
 					.foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 380)
-				Button("Leave queue") { dismiss() }.buttonStyle(.bordered)
+				Button("Leave queue") { endStream() }.buttonStyle(.bordered)
 			}
 		case .settingUp, .ready:
 			statusCard {
 				ProgressView().controlSize(.large)
 				Text("Setting up \(game.title)…").font(.headline)
-				Button("Cancel") { dismiss() }.buttonStyle(.bordered)
+				Button("Cancel") { endStream() }.buttonStyle(.bordered)
 			}
 		case .sessionLimit(let others):
 			statusCard {
@@ -671,7 +681,7 @@ struct StreamView: View {
 				Text("\(names) is still running on your account. End it to play \(game.title)?")
 					.foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
 				HStack {
-					Button("Cancel") { dismiss() }.buttonStyle(.bordered)
+					Button("Cancel") { endStream() }.buttonStyle(.bordered)
 					Button("End it and play") { session.launch.stopOtherSessionsAndRetry() }.buttonStyle(.borderedProminent)
 				}
 			}
@@ -680,7 +690,7 @@ struct StreamView: View {
 				Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.yellow)
 				Text(message).multilineTextAlignment(.center).frame(maxWidth: 420)
 				HStack {
-					Button("Close") { dismiss() }.buttonStyle(.bordered)
+					Button("Close") { endStream() }.buttonStyle(.bordered)
 					Button("Try again") { session.playAgain() }.buttonStyle(.borderedProminent)
 				}
 			}
@@ -716,7 +726,7 @@ struct StreamView: View {
 				Image(systemName: "rotate.right").font(.largeTitle)
 				Text("Turn your phone sideways").font(.title2.bold())
 				Text("Turn to landscape to play.").foregroundStyle(.secondary)
-				Button(session == nil ? "Cancel" : "Quit") { dismiss() }.buttonStyle(.bordered).padding(.top, 8)
+				Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
 			}
 		}
 	}
@@ -729,11 +739,11 @@ struct StreamView: View {
 				if session == nil {
 					Text("Open your phone to play").font(.title2.bold())
 					Text("\(game.title) starts as soon as you unfold.").foregroundStyle(.secondary)
-					Button("Cancel") { dismiss() }.buttonStyle(.bordered).padding(.top, 8)
+					Button("Cancel") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
 				} else {
 					Text("Paused").font(.title2.bold())
 					Text("Unfold to keep playing.").foregroundStyle(.secondary)
-					Button("Quit") { dismiss() }.buttonStyle(.bordered).padding(.top, 8)
+					Button("Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
 				}
 			}
 		}
@@ -745,7 +755,7 @@ struct StreamView: View {
 
 	private func quit() {
 		showMenu = false
-		dismiss()
+		endStream()
 	}
 
 	private var menuRows: [GamepadRow] {

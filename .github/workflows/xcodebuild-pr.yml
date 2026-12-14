@@ -7,34 +7,19 @@ on:
 permissions:
   contents: read
 
-env:
-  XCODEGEN_VERSION: "2.49.1"
-  # shasum -a 256 xcodegen.zip from https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
-  XCODEGEN_SHA256: "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
-
 jobs:
   build:
-    runs-on: ${{ vars.CI_RUNNER || 'xcode-27' }}
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
 
-      - name: Fetch XcodeGen
+      - name: Install tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
-          set -euo pipefail
-          tool_root="$RUNNER_TEMP/xcodegen-tool"
-          zip_path="$RUNNER_TEMP/xcodegen.zip"
-          curl -fsSL -o "$zip_path" \
-            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
-          echo "${XCODEGEN_SHA256}  ${zip_path}" | shasum -a 256 -c -
-          mkdir -p "$tool_root"
-          unzip -q "$zip_path" -d "$tool_root"
-          echo "XCODEGEN_BIN=${tool_root}/xcodegen/bin/xcodegen" >> "$GITHUB_ENV"
-          echo "CI_TOOL_ROOT=${tool_root}" >> "$GITHUB_ENV"
-          echo "DERIVED_DATA=${RUNNER_TEMP}/DerivedData" >> "$GITHUB_ENV"
-          rm -f "$zip_path"
-
-      - name: Metal toolchain
-        run: xcodebuild -downloadComponent MetalToolchain || true
+          brew install xcodegen
+          xcodebuild -downloadComponent MetalToolchain || true
 
       - name: Xcode and iOS SDK versions
         run: |
@@ -44,15 +29,9 @@ jobs:
 
       - name: Prepare and build
         run: |
-          set -euo pipefail
           scripts/prepare-frameworks.sh
-          "$XCODEGEN_BIN" generate
+          xcodegen generate
           xcodebuild -project iPlayNow.xcodeproj -scheme iPlayNow -configuration Release \
-            -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED_DATA" \
+            -destination 'generic/platform=iOS' \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
             build
-
-      - name: Cleanup temp build artifacts
-        if: always()
-        run: |
-          rm -rf "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/xcodegen-tool" "$RUNNER_TEMP/xcodegen.zip"

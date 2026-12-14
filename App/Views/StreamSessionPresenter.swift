@@ -1,17 +1,6 @@
 import SwiftUI
 import UIKit
 
-private struct StreamHingeSessionIDKey: EnvironmentKey {
-	static let defaultValue: UUID? = nil
-}
-
-extension EnvironmentValues {
-	var streamHingeSessionID: UUID? {
-		get { self[StreamHingeSessionIDKey.self] }
-		set { self[StreamHingeSessionIDKey.self] = newValue }
-	}
-}
-
 /// Presents the stream screen via UIKit `.fullScreen` so orientation lock applies (TN3192).
 @MainActor
 enum StreamSessionPresenter {
@@ -61,9 +50,8 @@ enum StreamSessionPresenter {
 		switch state {
 		case .idle:
 			return
-		case .presenting(let session):
+		case .presenting:
 			pendingDismiss = true
-			if retainedContainer?.streamSessionID != session { reconcileStaleState() }
 		case .presented(let session):
 			guard let container = retainedContainer, container.streamSessionID == session else { return }
 			startDismiss(session: session, container: container)
@@ -130,8 +118,10 @@ enum StreamSessionPresenter {
 
 			if box.presentingViewController == nil {
 				log.error("Stream present failed: UIKit rejected present")
-				failPresent(session: session, request: request)
+				tearDown(session: session, fail: request)
+				return
 			}
+			queued = nil
 		}
 	}
 
@@ -143,35 +133,28 @@ enum StreamSessionPresenter {
 		}
 		if !container.isBeingDismissed {
 			state = .presented(session: session)
-			pendingDismiss = true
 		}
 	}
 
 	private static func completeDismiss(session: UUID) {
 		guard case .dismissing(let active) = state, active == session else { return }
-		state = .idle
-		pendingDismiss = false
-		if AppDelegate.streamOrientationLockHost === retainedContainer {
-			AppDelegate.registerStreamOrientationLockHost(nil)
-		}
-		if #available(iOS 27.1, *) {
-			DeviceLayout.endStreamHingeSession(session)
-		}
-		retainedContainer = nil
+		tearDown(session: session, fail: nil)
 	}
 
-	private static func failPresent(session: UUID, request: Request) {
+	private static func tearDown(session: UUID?, fail request: Request?) {
 		state = .idle
 		pendingDismiss = false
 		if AppDelegate.streamOrientationLockHost === retainedContainer {
 			AppDelegate.registerStreamOrientationLockHost(nil)
 		}
-		if #available(iOS 27.1, *) {
+		if let session, #available(iOS 27.1, *) {
 			DeviceLayout.endStreamHingeSession(session)
 		}
 		retainedContainer = nil
-		queued = nil
-		request.onFailure()
+		if let request {
+			queued = nil
+			request.onFailure()
+		}
 	}
 
 	private static func reconcileStaleState() {
@@ -181,38 +164,23 @@ enum StreamSessionPresenter {
 			pendingDismiss = false
 		case .presenting(let session), .presented(let session), .dismissing(let session):
 			guard let container = retainedContainer else {
-				resetToIdle(failQueued: true)
+				queued = nil
+				tearDown(session: session, fail: nil)
 				return
 			}
 			let live = container.presentingViewController != nil
 				|| container.isBeingPresented
 				|| container.isBeingDismissed
 			if !live {
-				if #available(iOS 27.1, *) {
-					DeviceLayout.endStreamHingeSession(session)
-				}
-				resetToIdle(failQueued: true)
+				queued = nil
+				tearDown(session: session, fail: nil)
 			}
-		}
-	}
-
-	private static func resetToIdle(failQueued: Bool) {
-		state = .idle
-		pendingDismiss = false
-		if AppDelegate.streamOrientationLockHost === retainedContainer {
-			AppDelegate.registerStreamOrientationLockHost(nil)
-		}
-		retainedContainer = nil
-		if failQueued, let request = queued {
-			queued = nil
-			request.onFailure()
 		}
 	}
 
 	private static func makeContainer(_ request: Request, session: UUID) -> StreamOrientationLockContainerController {
 		let rootView = StreamView(game: request.game, variant: request.variant)
 			.modifier(StreamHingeTrackingModifier(sessionID: session))
-			.environment(\.streamHingeSessionID, session)
 			.environment(request.accounts)
 			.environment(request.settings)
 			.environment(request.gameSettings)

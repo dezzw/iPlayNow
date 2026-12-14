@@ -100,10 +100,9 @@ struct StreamView: View {
 			refreshControllerPresence()
 		}
 		.onDisappear(perform: stop)
-		.onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
-			// A flip between the two landscapes keeps the same window size, so pick
-			// up iOS's new orientation (for controller motion) once it has rotated
-			DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { update() }
+		.onReceive(NotificationCenter.default.publisher(for: .sceneInterfaceOrientationDidChange)) { _ in
+			// Landscape ↔ landscape keeps the same window size; geometry carries the new orientation.
+			update()
 		}
 		.onReceive(NotificationCenter.default.publisher(for: .GCControllerDidConnect)) { _ in refreshControllerPresence() }
 		.onReceive(NotificationCenter.default.publisher(for: .GCControllerDidDisconnect)) { _ in refreshControllerPresence() }
@@ -286,7 +285,11 @@ struct StreamView: View {
 
 	/// Used to map controller motion to the screen
 	private var interfaceOrientation: UIInterfaceOrientation? {
-		(UIApplication.shared.connectedScenes.first as? UIWindowScene)?.interfaceOrientation
+		guard let scene = DeviceLayout.currentScene() else { return nil }
+		if #available(iOS 26.0, *) {
+			return scene.effectiveGeometry.interfaceOrientation
+		}
+		return scene.interfaceOrientation
 	}
 
 	private func startSession() {

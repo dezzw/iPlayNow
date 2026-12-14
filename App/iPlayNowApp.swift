@@ -4,6 +4,11 @@ import os
 let logSubsystem = Bundle.main.bundleIdentifier ?? "iplaynow"
 let log = AppLog(subsystem: logSubsystem, category: "app")
 
+extension Notification.Name {
+	/// Posted when `UIWindowScene.effectiveGeometry.interfaceOrientation` changes (iOS 26+).
+	static let sceneInterfaceOrientationDidChange = Notification.Name("iplaynow.sceneInterfaceOrientationDidChange")
+}
+
 @main
 struct iPlayNowApp: App {
 	@UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -130,10 +135,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		updateLock()
 	}
 
-	static func effectiveGeometryChanged(_ scene: UIWindowScene) {
+	static func effectiveGeometryChanged(
+		_ scene: UIWindowScene,
+		previousGeometry: UIWindowScene.Geometry
+	) {
 		guard let size = scene.keyWindow?.bounds.size, size.width > 0, size.height > 0 else { return }
 		DeviceLayout.noteWindowSize(size, scene: scene)
 		updateLock()
+		if #available(iOS 26.0, *) {
+			let orientationChanged = previousGeometry.interfaceOrientation != scene.effectiveGeometry.interfaceOrientation
+			if orientationChanged {
+				NotificationCenter.default.post(name: .sceneInterfaceOrientationDidChange, object: scene)
+			}
+		}
 	}
 }
 
@@ -144,6 +158,6 @@ final class AppSceneDelegate: NSObject, UIWindowSceneDelegate {
 		_ windowScene: UIWindowScene,
 		didUpdateEffectiveGeometry previousGeometry: UIWindowScene.Geometry
 	) {
-		AppDelegate.effectiveGeometryChanged(windowScene)
+		AppDelegate.effectiveGeometryChanged(windowScene, previousGeometry: previousGeometry)
 	}
 }

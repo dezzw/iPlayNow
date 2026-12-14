@@ -104,6 +104,11 @@ struct StreamView: View {
 			// Landscape ↔ landscape keeps the same window size; geometry carries the new orientation.
 			update()
 		}
+		.background {
+			if #unavailable(iOS 26.0) {
+				StreamSceneOrientationBridge()
+			}
+		}
 		.onReceive(NotificationCenter.default.publisher(for: .GCControllerDidConnect)) { _ in refreshControllerPresence() }
 		.onReceive(NotificationCenter.default.publisher(for: .GCControllerDidDisconnect)) { _ in refreshControllerPresence() }
 		.task(id: hasController) {

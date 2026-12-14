@@ -5,7 +5,7 @@ let logSubsystem = Bundle.main.bundleIdentifier ?? "iplaynow"
 let log = AppLog(subsystem: logSubsystem, category: "app")
 
 extension Notification.Name {
-	/// Posted when `UIWindowScene.effectiveGeometry.interfaceOrientation` changes (iOS 26+).
+	/// Posted when the stream should refresh controller motion from the window scene orientation.
 	static let sceneInterfaceOrientationDidChange = Notification.Name("iplaynow.sceneInterfaceOrientationDidChange")
 }
 
@@ -26,7 +26,6 @@ struct iPlayNowApp: App {
 				.environment(bitrateMemory)
 				.preferredColorScheme(.dark)
 				.background {
-					// Track the window shape so orientation follows fold/unfold
 					GeometryReader { geo in
 						Color.clear
 							.onAppear { AppDelegate.windowSizeChanged(geo.size) }
@@ -34,6 +33,20 @@ struct iPlayNowApp: App {
 					}
 					.ignoresSafeArea()
 				}
+				.modifier(RootHingeTrackingModifier())
+		}
+	}
+}
+
+/// Tracks hinge context for fold detection on iOS 27.1+.
+private struct RootHingeTrackingModifier: ViewModifier {
+	func body(content: Content) -> some View {
+		if #available(iOS 27.1, *) {
+			content.onHingeChange { _, context in
+				DeviceLayout.updateHingeContext(context)
+			}
+		} else {
+			content
 		}
 	}
 }
@@ -62,6 +75,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	private static var streaming = false
 	/// Read by `OrientationLockHostingController` while streaming.
 	static var lockOrientation = false
+	/// Presented stream container that forwards `childForInterfaceOrientationLock`.
+	weak static var streamOrientationLockHost: StreamOrientationLockContainerController?
+
+	static func registerStreamOrientationLockHost(_ host: StreamOrientationLockContainerController?) {
+		streamOrientationLockHost = host
+	}
 
 	func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
 		UIDevice.current.beginGeneratingDeviceOrientationNotifications()
@@ -94,6 +113,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 		guard lock != lockOrientation else { return }
 		lockOrientation = lock
+		streamOrientationLockHost?.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
+		streamOrientationLockHost?.lockHost.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
 		var controller = scene.keyWindow?.rootViewController
 		while let current = controller {
 			current.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
@@ -139,21 +160,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		_ scene: UIWindowScene,
 		previousGeometry: UIWindowScene.Geometry
 	) {
+		guard #available(iOS 26.0, *) else { return }
 		guard let size = scene.keyWindow?.bounds.size, size.width > 0, size.height > 0 else { return }
 		DeviceLayout.noteWindowSize(size, scene: scene)
 		updateLock()
-		if #available(iOS 26.0, *) {
-			let orientationChanged = previousGeometry.interfaceOrientation != scene.effectiveGeometry.interfaceOrientation
-			if orientationChanged {
-				NotificationCenter.default.post(name: .sceneInterfaceOrientationDidChange, object: scene)
-			}
+		let orientationChanged = previousGeometry.interfaceOrientation != scene.effectiveGeometry.interfaceOrientation
+		if orientationChanged {
+			NotificationCenter.default.post(name: .sceneInterfaceOrientationDidChange, object: scene)
 		}
 	}
 }
 
-/// Geometry updates once per fold, unfold, and interface-orientation change —
-/// used instead of delayed retries after device-orientation notifications.
+/// Geometry updates once per fold, unfold, and interface-orientation change (iOS 26+).
 final class AppSceneDelegate: NSObject, UIWindowSceneDelegate {
+	@available(iOS 26, *)
 	func windowScene(
 		_ windowScene: UIWindowScene,
 		didUpdateEffectiveGeometry previousGeometry: UIWindowScene.Geometry

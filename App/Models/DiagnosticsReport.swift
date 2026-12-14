@@ -30,24 +30,23 @@ struct DiagnosticsReport {
 		let scene = DeviceLayout.currentScene()
 		let sceneScreen = scene?.screen
 		let window = scene?.keyWindow?.bounds.size ?? .zero
-		let geometry = scene?.effectiveGeometry
 		let controllers = GCController.controllers().map { "\($0.vendorName ?? "?") (\($0.productCategory))" }
 		let settingsJSON = (try? JSONEncoder().encode(settings)).flatMap { String(data: $0, encoding: .utf8) } ?? "?"
 		let horizontalClass = scene?.traitCollection.horizontalSizeClass
 		let verticalClass = scene?.traitCollection.verticalSizeClass
-		let onMainScreen = sceneScreen.map { $0 === UIScreen.main } ?? false
+		let geometrySummary = Self.effectiveGeometrySummary(scene: scene)
+		let hingeLine = DeviceLayout.hingeStatusDescription.map { "Hinge status: \($0)\n" } ?? ""
 
 		return """
 		== iPlayNow diagnostics ==
 		App: \(AppInfo.version), source \(AppInfo.sourceRef)
 		iOS: \(UIDevice.current.systemVersion)
 		Model: \(DeviceLayout.modelIdentifier)
-		Scene screen: \(size(sceneScreen?.bounds.size))pt, \(size(sceneScreen?.nativeBounds.size))px, scale \(sceneScreen?.scale ?? 0), native scale \(sceneScreen?.nativeScale ?? 0), main \(onMainScreen), max \(sceneScreen?.maximumFramesPerSecond ?? 0) Hz, EDR headroom \(sceneScreen?.potentialEDRHeadroom ?? 0)
-		Connected screens: \(UIScreen.screens.count)
-		Effective geometry: \(size(geometry?.coordinateSpace.bounds.size))pt, \(orientation(geometry?.interfaceOrientation)), orientation locked \(geometry?.isInterfaceOrientationLocked ?? false)
+		Scene screen: \(size(sceneScreen?.bounds.size))pt, \(size(sceneScreen?.nativeBounds.size))px, scale \(sceneScreen?.scale ?? 0), native scale \(sceneScreen?.nativeScale ?? 0), max \(sceneScreen?.maximumFramesPerSecond ?? 0) Hz, EDR headroom \(sceneScreen?.potentialEDRHeadroom ?? 0)
+		\(geometrySummary)
 		Window: \(size(window))pt
 		Trait size classes: horizontal \(sizeClass(horizontalClass)), vertical \(sizeClass(verticalClass)), display scale \(DeviceLayout.displayScale(in: scene))
-		Foldable: \(DeviceLayout.isFoldable), inner screen: \(DeviceLayout.isInnerScreen(in: scene))
+		\(hingeLine)Foldable: \(DeviceLayout.isFoldable), inner screen: \(DeviceLayout.isInnerScreen(in: scene))
 		Controllers: \(controllers.isEmpty ? "none" : controllers.joined(separator: ", "))
 		GeForce NOW: \(membership ?? "not signed in")\(provider.map { " via \($0)" } ?? "")
 		Thermal state: \(ProcessInfo.processInfo.thermalState.rawValue), Low Power Mode: \(ProcessInfo.processInfo.isLowPowerModeEnabled)
@@ -107,6 +106,17 @@ struct DiagnosticsReport {
 		case .landscapeRight: "landscape right"
 		default: "unknown"
 		}
+	}
+
+	@MainActor
+	private static func effectiveGeometrySummary(scene: UIWindowScene?) -> String {
+		guard let scene else { return "Effective geometry: unavailable" }
+		if #available(iOS 26.0, *) {
+			let geometry = scene.effectiveGeometry
+			let locked = geometry.isInterfaceOrientationLocked
+			return "Effective geometry: \(size(geometry.coordinateSpace.bounds.size))pt, \(orientation(geometry.interfaceOrientation)), orientation locked \(locked)"
+		}
+		return "Effective geometry: \(orientation(scene.interfaceOrientation)) (iOS < 26)"
 	}
 
 	private static func sizeClass(_ sizeClass: UIUserInterfaceSizeClass?) -> String {

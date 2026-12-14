@@ -5,6 +5,11 @@ import UIKit
 /// On earlier OS releases this type does not treat the device as foldable, so streaming
 /// is never paused for fold state alone.
 enum DeviceLayout {
+	enum HingeSource: Hashable {
+		case appRoot
+		case stream
+	}
+
 	static let isPad = UIDevice.current.userInterfaceIdiom == .pad
 	/// What to call this device in messages: "phone" or "iPad"
 	static var deviceNoun: String { isPad ? "iPad" : "phone" }
@@ -17,9 +22,8 @@ enum DeviceLayout {
 	}
 
 	@MainActor private static var hingeFoldState: HingeFoldState = .unknown
-	/// True after any callback reported a non-nil hinge (ignore later nil from off-window roots).
-	@MainActor private static var hasSeenDeviceHinge = false
-	/// Type-erased `DeviceHingeContext` (iOS 27.1+ only).
+	@MainActor private static var hingeContexts: [HingeSource: DeviceHingeContext] = [:]
+	/// Type-erased latest merged `DeviceHingeContext` for diagnostics (stream preferred).
 	@MainActor private static var storedHingeContext: Any?
 
 	static let modelIdentifier: String = {
@@ -38,40 +42,55 @@ enum DeviceLayout {
 			?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
 	}
 
-	/// Called from the root view's `onHingeChange` (iOS 27.1+).
+	/// Merged hinge update from app root or stream UI (iOS 27.1+).
 	@available(iOS 27.1, *)
 	@MainActor
-	static func updateHingeContext(_ context: DeviceHingeContext) {
-		storedHingeContext = context
+	static func updateHingeContext(_ context: DeviceHingeContext, from source: HingeSource) {
+		hingeContexts[source] = context
+		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
 
-		guard let hinge = context.hinge else {
-			// Off-window roots after .fullScreen present may report nil; keep last fold state.
-			if hasSeenDeviceHinge { return }
-			guard hingeFoldState != .notFoldable else { return }
-			hingeFoldState = .notFoldable
-			log.notice("Hinge context: no device hinge")
-			AppDelegate.hingeOrGeometryChanged()
-			return
-		}
+		let previousDerived = hingeFoldState
+		let nextDerived = derivedFoldState()
+		hingeFoldState = nextDerived
 
-		hasSeenDeviceHinge = true
-		let nextState: HingeFoldState
-		switch hinge.status {
-		case .closed:
-			nextState = .closed
-		case .fullyOpen, .partiallyOpen:
-			nextState = .inner
-		default:
-			nextState = .inner
-		}
-		guard nextState != hingeFoldState else { return }
-		hingeFoldState = nextState
-		let status = String(describing: hinge.status)
+		guard nextDerived != previousDerived else { return }
+		let status = (storedHingeContext as? DeviceHingeContext)?.hinge.map { String(describing: $0.status) } ?? "none"
 		log.notice(
-			"Hinge context updated, status \(status, privacy: .public), foldable \(isFoldable, privacy: .public), " +
-				"folded \(isFolded(.zero), privacy: .public)"
+			"Hinge fold state \(String(describing: nextDerived), privacy: .public) " +
+				"(status \(status, privacy: .public), source \(String(describing: source), privacy: .public))"
 		)
 		AppDelegate.hingeOrGeometryChanged()
+	}
+
+	@available(iOS 27.1, *)
+	@MainActor
+	static func clearHingeSource(_ source: HingeSource) {
+		guard hingeContexts[source] != nil else { return }
+		hingeContexts.removeValue(forKey: source)
+		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
+
+		let previousDerived = hingeFoldState
+		let nextDerived = derivedFoldState()
+		hingeFoldState = nextDerived
+		guard nextDerived != previousDerived else { return }
+		AppDelegate.hingeOrGeometryChanged()
+	}
+
+	@available(iOS 27.1, *)
+	@MainActor
+	private static func derivedFoldState() -> HingeFoldState {
+		guard !hingeContexts.isEmpty else { return .unknown }
+		guard let hinge = hingeContexts[.stream]?.hinge ?? hingeContexts[.appRoot]?.hinge else {
+			return .notFoldable
+		}
+		switch hinge.status {
+		case .closed:
+			return .closed
+		case .fullyOpen, .partiallyOpen:
+			return .inner
+		default:
+			return .inner
+		}
 	}
 
 	/// A phone with a hinge reported (closed or inner pose).
@@ -132,10 +151,8 @@ enum DeviceLayout {
 			case .notFoldable: return "unavailable"
 			case .closed: return "closed"
 			case .inner:
-				guard let hinge = storedHingeContext as? DeviceHingeContext, let status = hinge.hinge?.status else {
-					return "inner"
-				}
-				switch status {
+				guard let hinge = (storedHingeContext as? DeviceHingeContext)?.hinge else { return "inner" }
+				switch hinge.status {
 				case .fullyOpen: return "fullyOpen"
 				case .partiallyOpen: return "partiallyOpen"
 				default: return "inner"

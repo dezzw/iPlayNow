@@ -47,7 +47,7 @@ private struct RootHingeTrackingModifier: ViewModifier {
 	func body(content: Content) -> some View {
 		if #available(iOS 27.1, *) {
 			content.onHingeChange { _, context in
-				DeviceLayout.updateHingeContext(context)
+				DeviceLayout.updateHingeContext(context, from: .appRoot)
 			}
 		} else {
 			content

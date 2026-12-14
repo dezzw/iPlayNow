@@ -143,7 +143,9 @@ struct LibraryView: View {
 		}
 		.onChange(of: playing?.id) { _, newId in
 			guard let newId, let session = playing, session.id == newId else {
-				StreamSessionPresenter.dismissIfPresented()
+				if playing == nil {
+					StreamSessionPresenter.dismissIfPresented()
+				}
 				return
 			}
 			StreamSessionPresenter.present(

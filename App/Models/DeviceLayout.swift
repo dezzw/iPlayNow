@@ -22,7 +22,8 @@ enum DeviceLayout {
 	}
 
 	@MainActor private static var hingeFoldState: HingeFoldState = .unknown
-	@MainActor private static var hingeContexts: [HingeSource: DeviceHingeContext] = [:]
+	/// Per-source hinge payloads (values are `DeviceHingeContext` on iOS 27.1+).
+	@MainActor private static var hingeContexts: [HingeSource: Any] = [:]
 	/// Type-erased latest merged `DeviceHingeContext` for diagnostics (stream preferred).
 	@MainActor private static var storedHingeContext: Any?
 
@@ -78,9 +79,15 @@ enum DeviceLayout {
 
 	@available(iOS 27.1, *)
 	@MainActor
+	private static func hingeContext(for source: HingeSource) -> DeviceHingeContext? {
+		hingeContexts[source] as? DeviceHingeContext
+	}
+
+	@available(iOS 27.1, *)
+	@MainActor
 	private static func derivedFoldState() -> HingeFoldState {
 		guard !hingeContexts.isEmpty else { return .unknown }
-		guard let hinge = hingeContexts[.stream]?.hinge ?? hingeContexts[.appRoot]?.hinge else {
+		guard let hinge = hingeContext(for: .stream)?.hinge ?? hingeContext(for: .appRoot)?.hinge else {
 			return .notFoldable
 		}
 		switch hinge.status {

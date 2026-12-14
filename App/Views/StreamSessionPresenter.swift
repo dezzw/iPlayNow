@@ -19,6 +19,7 @@ enum StreamSessionPresenter {
 	private static weak var presentedContainer: StreamOrientationLockContainerController?
 	private static var pendingPresent: PendingPresent?
 	private static var presentGeneration: UInt = 0
+	private static var finishedDismissContainerIDs = Set<ObjectIdentifier>()
 
 	static func present(
 		game: GFNGame,
@@ -44,9 +45,7 @@ enum StreamSessionPresenter {
 			if existing.isBeingDismissed {
 				return
 			}
-			existing.dismiss(animated: true) {
-				finishDismiss(existing)
-			}
+			existing.dismiss(animated: true)
 			return
 		}
 
@@ -57,7 +56,10 @@ enum StreamSessionPresenter {
 	private static func presentNow(_ request: PendingPresent) {
 		guard pendingPresent != nil else { return }
 
-		resolvePresentationHost { host in
+		resolvePresentationHost(generation: request.generation) { host in
+			guard request.generation == presentGeneration, pendingPresent?.generation == request.generation else {
+				return
+			}
 			guard let host else {
 				log.error("Stream present failed: no presentation host")
 				clearPending(for: request)
@@ -70,12 +72,24 @@ enum StreamSessionPresenter {
 				request.onFailure()
 				return
 			}
+			if host.viewIfLoaded?.window == nil {
+				log.error("Stream present failed: host not in a window")
+				clearPending(for: request)
+				request.onFailure()
+				return
+			}
 			if let stream = host.presentedViewController as? StreamOrientationLockContainerController,
-			   stream.presentingViewController != nil, !stream.isBeingDismissed {
-				pendingPresent = request
-				stream.dismiss(animated: true) {
-					finishDismiss(stream)
+			   stream.presentingViewController != nil {
+				if stream.isBeingPresented {
+					pendingPresent = request
+					return
 				}
+				if stream.isBeingDismissed {
+					pendingPresent = request
+					return
+				}
+				pendingPresent = request
+				stream.dismiss(animated: true)
 				return
 			}
 			if let blocking = host.presentedViewController, !(blocking is StreamOrientationLockContainerController) {
@@ -145,12 +159,13 @@ enum StreamSessionPresenter {
 		presentGeneration &+= 1
 		guard let container = activeStreamContainer() else { return }
 		guard !container.isBeingDismissed else { return }
-		container.dismiss(animated: true) {
-			finishDismiss(container)
-		}
+		container.dismiss(animated: true)
 	}
 
 	private static func finishDismiss(_ container: StreamOrientationLockContainerController) {
+		let containerID = ObjectIdentifier(container)
+		guard finishedDismissContainerIDs.insert(containerID).inserted else { return }
+
 		if AppDelegate.streamOrientationLockHost === container {
 			AppDelegate.registerStreamOrientationLockHost(nil)
 		}
@@ -169,7 +184,10 @@ enum StreamSessionPresenter {
 	}
 
 	/// Skips stream modals; waits for a dismissing sheet/VC via transition completion (no timer).
-	private static func resolvePresentationHost(completion: @escaping (UIViewController?) -> Void) {
+	private static func resolvePresentationHost(
+		generation: UInt,
+		completion: @escaping (UIViewController?) -> Void
+	) {
 		guard let root = DeviceLayout.currentScene()?.keyWindow?.rootViewController else {
 			completion(nil)
 			return
@@ -178,20 +196,26 @@ enum StreamSessionPresenter {
 		let top = topPresenter(from: root)
 
 		if top.isBeingDismissed {
-			waitForDismissal(of: top, root: root, completion: completion)
+			waitForDismissal(of: top, root: root, generation: generation, completion: completion)
 			return
 		}
 		if let sheet = top.presentedViewController, sheet.isBeingDismissed {
-			waitForDismissal(of: sheet, root: root, completion: completion)
+			waitForDismissal(of: sheet, root: root, generation: generation, completion: completion)
 			return
 		}
 
-		completion(top)
+		let host = top
+		if host.viewIfLoaded?.window == nil {
+			completion(nil)
+			return
+		}
+		completion(host)
 	}
 
 	private static func waitForDismissal(
 		of controller: UIViewController,
 		root: UIViewController,
+		generation: UInt,
 		completion: @escaping (UIViewController?) -> Void
 	) {
 		if controller.isBeingDismissed {
@@ -200,13 +224,26 @@ enum StreamSessionPresenter {
 				return
 			}
 			coordinator.animate(alongsideTransition: nil) { _ in
+				guard generation == presentGeneration else {
+					completion(nil)
+					return
+				}
 				let host = topPresenter(from: root)
-				completion(host.isBeingDismissed ? nil : host)
+				if host.isBeingDismissed || host.viewIfLoaded?.window == nil {
+					completion(nil)
+					return
+				}
+				completion(host)
 			}
 			return
 		}
 
-		completion(topPresenter(from: root))
+		let host = topPresenter(from: root)
+		if host.viewIfLoaded?.window == nil {
+			completion(nil)
+			return
+		}
+		completion(host)
 	}
 
 	private static func topPresenter(from root: UIViewController) -> UIViewController {

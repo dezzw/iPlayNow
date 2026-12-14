@@ -26,7 +26,6 @@ enum OuterDisplayOrientation {
 		guard #available(iOS 26.0, *) else { return }
 		if scene.effectiveGeometry.interfaceOrientation.isLandscape {
 			inFlight = false
-			attemptedWhileClosed = false
 		}
 	}
 
@@ -56,7 +55,6 @@ enum OuterDisplayOrientation {
 			let current = scene.effectiveGeometry.interfaceOrientation
 			if current.isLandscape {
 				inFlight = false
-				attemptedWhileClosed = false
 				return
 			}
 		}
@@ -68,12 +66,10 @@ enum OuterDisplayOrientation {
 		scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { error in
 			DispatchQueue.main.async {
 				inFlight = false
-				if let error {
-					let ns = error as NSError
-					log.notice(
-						"requestGeometryUpdate outer landscape error domain \(ns.domain, privacy: .public) code \(ns.code, privacy: .public)"
-					)
-				}
+				let ns = error as NSError
+				log.notice(
+					"requestGeometryUpdate outer landscape error domain \(ns.domain, privacy: .public) code \(ns.code, privacy: .public)"
+				)
 			}
 		}
 	}

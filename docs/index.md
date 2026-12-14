@@ -46,7 +46,7 @@ title: GeForce NOW for iPhone and iPad
   </a>
   <a class="feature-card" href="{{ '/iphone-duo.html' | relative_url }}">
     <span class="feature-title">Made for the iPhone Duo</span>
-    <p>Plays on the inner screen, waits on the outer one, and folding pauses the stream.</p>
+    <p>Plays on the inner screen. Folding pauses by default; turn off Pause When Folded in settings to keep playing on the outer screen.</p>
   </a>
 </div>
 

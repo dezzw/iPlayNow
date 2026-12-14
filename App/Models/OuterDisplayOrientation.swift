@@ -44,10 +44,9 @@ enum OuterDisplayOrientation {
 		scene: UIWindowScene?,
 		pauseWhenFolded: Bool,
 		portraitBlocksPlay: Bool,
-		menuOpen: Bool,
-		streaming: Bool
+		menuOpen: Bool
 	) {
-		guard streaming, !pauseWhenFolded, DeviceLayout.isHingeClosed, !menuOpen, portraitBlocksPlay else {
+		guard !pauseWhenFolded, DeviceLayout.isHingeClosed, !menuOpen, portraitBlocksPlay else {
 			return
 		}
 		guard let scene else { return }

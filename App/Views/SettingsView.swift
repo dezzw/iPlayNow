@@ -263,10 +263,10 @@ private struct DisplaySettingsPage: View {
 			}
 
 			Section {
-				Toggle("合上暂停", isOn: $settings.pauseWhenFolded)
+				Toggle("Pause When Folded", isOn: $settings.pauseWhenFolded)
 					.gamepadRow("pauseWhenFolded")
 			} footer: {
-				Text("On a foldable iPhone, folding pauses the stream and waits for the inner screen. Turn off to keep playing on the outer screen in landscape, including when you cold-start while the phone is closed.")
+				Text("On a foldable iPhone, folding pauses the stream. Turn off to keep playing on the outer screen in landscape.")
 			}
 		}
 		.settingsPage("Display")

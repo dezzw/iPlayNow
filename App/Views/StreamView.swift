@@ -171,6 +171,7 @@ struct StreamView: View {
 			if !open {
 				menuNavigation.path.removeAll()
 				quitArmed = false
+				update()
 			}
 		}
 	}
@@ -396,8 +397,7 @@ struct StreamView: View {
 			scene: streamWindowScene(),
 			pauseWhenFolded: pauseWhenFolded,
 			portraitBlocksPlay: portrait,
-			menuOpen: showMenu,
-			streaming: true
+			menuOpen: showMenu
 		)
 		guard session != nil else {
 			if canPlay && !needsController && streamSceneActive { startSession() }

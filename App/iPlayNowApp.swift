@@ -55,11 +55,10 @@ private struct RootView: View {
 /// landscape, so iOS can flip the stream over, then locks again.
 final class AppDelegate: NSObject, UIApplicationDelegate {
 	private static var streaming = false
-	/// Read by every view controller's prefersInterfaceOrientationLocked (see installOrientationLockHook)
-	fileprivate static var lockOrientation = false
+	/// Read by `OrientationLockHostingController` while streaming.
+	static var lockOrientation = false
 
 	func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-		Self.installOrientationLockHook()
 		UIDevice.current.beginGeneratingDeviceOrientationNotifications()
 		NotificationCenter.default.addObserver(
 			forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
@@ -69,24 +68,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		return true
 	}
 
-	/// SwiftUI owns the view controllers (including the full-screen stream cover),
-	/// so we can't subclass them. Instead, point UIViewController's
-	/// prefersInterfaceOrientationLocked at our flag for all of them. The flag is
-	/// only ever true while streaming.
-	private static func installOrientationLockHook() {
-		guard #available(iOS 26.0, *) else { return }
-		let selector = #selector(getter: UIViewController.prefersInterfaceOrientationLocked)
-		guard let method = class_getInstanceMethod(UIViewController.self, selector) else { return }
-		let block: @convention(block) (UIViewController) -> Bool = { _ in AppDelegate.lockOrientation }
-		method_setImplementation(method, imp_implementationWithBlock(block))
+	func application(
+		_ application: UIApplication,
+		configurationForConnecting connectingSceneSession: UISceneSession,
+		options: UIScene.ConnectionOptions
+	) -> UISceneConfiguration {
+		let configuration = connectingSceneSession.configuration
+		configuration.delegateClass = AppSceneDelegate.self
+		return configuration
 	}
 
 	private static func updateLock() {
 		guard #available(iOS 26.0, *),
-			let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+			let scene = DeviceLayout.currentScene()
 		else { return }
-		let current = scene.interfaceOrientation
-		let target = landscapeTarget(for: UIDevice.current.orientation, screen: scene.screen.bounds.size)
+		let current = scene.effectiveGeometry.interfaceOrientation
+		let innerScreen = DeviceLayout.isInnerScreen(in: scene)
+		let target = landscapeTarget(for: UIDevice.current.orientation, innerScreen: innerScreen)
 		let lock = streaming && current.isLandscape && (target == nil || target == current)
 
 		guard lock != lockOrientation else { return }
@@ -102,8 +100,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	/// portrait (or flat). UIDevice orientation is relative to the phone's body,
 	/// and the Duo's inner screen is mounted sideways in it, so an upright body
 	/// there means the inner screen is landscape-left (confirmed on device).
-	private static func landscapeTarget(for device: UIDeviceOrientation, screen: CGSize) -> UIInterfaceOrientation? {
-		if DeviceLayout.isFoldable && DeviceLayout.isInnerScreen(screen) {
+	private static func landscapeTarget(for device: UIDeviceOrientation, innerScreen: Bool) -> UIInterfaceOrientation? {
+		if DeviceLayout.isFoldable && innerScreen {
 			switch device {
 			case .portrait: return .landscapeLeft
 			case .portraitUpsideDown: return .landscapeRight
@@ -119,11 +117,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 	private static func deviceOrientationChanged() {
 		updateLock()
-		// Flipping between the two landscapes doesn't change the window size, so
-		// nothing else tells us when iOS has finished; check again to relock
-		for delay in [0.6, 1.2] {
-			DispatchQueue.main.asyncAfter(deadline: .now() + delay) { updateLock() }
-		}
 	}
 
 	static func setStreaming(_ value: Bool) {
@@ -133,8 +126,24 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 	static func windowSizeChanged(_ size: CGSize) {
 		guard size.width > 0, size.height > 0 else { return }
-		DeviceLayout.noteWindowSize(size)
+		DeviceLayout.noteWindowSize(size, scene: DeviceLayout.currentScene())
+		updateLock()
+	}
+
+	static func effectiveGeometryChanged(_ scene: UIWindowScene) {
+		guard let size = scene.keyWindow?.bounds.size, size.width > 0, size.height > 0 else { return }
+		DeviceLayout.noteWindowSize(size, scene: scene)
 		updateLock()
 	}
 }
 
+/// Geometry updates once per fold, unfold, and interface-orientation change —
+/// used instead of delayed retries after device-orientation notifications.
+final class AppSceneDelegate: NSObject, UIWindowSceneDelegate {
+	func windowScene(
+		_ windowScene: UIWindowScene,
+		didUpdateEffectiveGeometry previousGeometry: UIWindowScene.Geometry
+	) {
+		AppDelegate.effectiveGeometryChanged(windowScene)
+	}
+}

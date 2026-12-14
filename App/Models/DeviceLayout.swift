@@ -2,11 +2,11 @@ import UIKit
 
 /// Works out whether we're on a foldable, and which of its screens we're on.
 ///
-/// Both iPhone Duo screens are a similar shape (inner 2853×2007px, outer
-/// 2034×1398px, both about 1.4:1), so they're told apart by size. The inner
-/// screen's short side is far bigger than any normal iPhone's (1320px at most).
-/// Sizes are compared in pixels, not points: Display Zoom ("Larger Text")
-/// shrinks the point size of the same panel.
+/// On iPhone Duo the scene migrates between displays: the outer panel uses
+/// `UIScreen.main`, while the inner panel is a separate `UIScreen` instance.
+/// Size classes follow the same split (outer compact width, inner regular
+/// width). Sizes are read from the window scene's effective geometry or the
+/// SwiftUI layout size, not from model identifiers or fixed pixel thresholds.
 ///
 /// iPads are never foldables, even though the bigger ones have screens as wide
 /// as the Duo's inner one. Their windows can be any size (Split View, Stage
@@ -16,10 +16,6 @@ enum DeviceLayout {
 	/// What to call this device in messages: "phone" or "iPad"
 	static var deviceNoun: String { isPad ? "iPad" : "phone" }
 
-	private static let innerScreenMinShortSidePixels: CGFloat = 1700
-	/// Model identifiers of known foldables. Others are picked up the first time
-	/// an inner-screen-sized window is seen.
-	private static let knownFoldables: Set<String> = ["iPhone19,4"]
 	private static let seenInnerScreenKey = "seenFoldableInnerScreen"
 
 	static let modelIdentifier: String = {
@@ -30,27 +26,62 @@ enum DeviceLayout {
 		}
 	}()
 
+	@MainActor
+	static func currentScene() -> UIWindowScene? {
+		UIApplication.shared.connectedScenes
+			.compactMap { $0 as? UIWindowScene }
+			.first { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
+			?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+	}
+
+	/// A phone whose scene has ever been on a non-main screen, or has multiple
+	/// connected screens (iPhone Duo with the inner panel lit).
+	@MainActor
 	static var isFoldable: Bool {
-		!isPad && (knownFoldables.contains(modelIdentifier) || UserDefaults.standard.bool(forKey: seenInnerScreenKey))
+		guard !isPad else { return false }
+		if UserDefaults.standard.bool(forKey: seenInnerScreenKey) { return true }
+		if UIScreen.screens.count > 1 { return true }
+		if let scene = currentScene(), scene.screen !== UIScreen.main { return true }
+		return false
 	}
 
-	static var nativeScale: CGFloat {
-		(UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.nativeScale ?? UIScreen.main.nativeScale
+	@MainActor
+	static func displayScale(in scene: UIWindowScene? = nil) -> CGFloat {
+		let scene = scene ?? currentScene()
+		return scene?.traitCollection.displayScale ?? UITraitCollection.current.displayScale
 	}
 
+	/// True when the active scene is showing on the foldable's large inner panel.
+	@MainActor
+	static func isInnerScreen(in scene: UIWindowScene? = nil) -> Bool {
+		guard !isPad, let scene = scene ?? currentScene() else { return false }
+		return scene.screen !== UIScreen.main
+	}
+
+	/// Legacy entry point: layout `size` is only used for logging; screen identity
+	/// comes from the window scene.
+	@MainActor
 	static func isInnerScreen(_ size: CGSize) -> Bool {
-		min(size.width, size.height) * nativeScale >= innerScreenMinShortSidePixels
+		isInnerScreen(in: currentScene())
 	}
 
 	/// True on a foldable that's currently showing on its outer screen.
+	@MainActor
 	static func isFolded(_ size: CGSize) -> Bool {
-		isFoldable && !isInnerScreen(size)
+		isFoldable && !isInnerScreen(in: currentScene())
 	}
 
-	static func noteWindowSize(_ size: CGSize) {
-		let inner = isInnerScreen(size)
-		log.notice("Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt at \(nativeScale, privacy: .public)x: foldable \(isFoldable, privacy: .public), inner screen \(inner, privacy: .public)")
-		if inner, !isPad, !UserDefaults.standard.bool(forKey: seenInnerScreenKey) {
+	@MainActor
+	static func noteWindowSize(_ size: CGSize, scene: UIWindowScene? = nil) {
+		let scene = scene ?? currentScene()
+		let inner = isInnerScreen(in: scene)
+		let onMain = scene.map { $0.screen === UIScreen.main } ?? true
+		log.notice(
+			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, " +
+				"scale \(displayScale(in: scene), privacy: .public), main screen \(onMain, privacy: .public), " +
+				"foldable \(isFoldable, privacy: .public), inner screen \(inner, privacy: .public)"
+		)
+		if inner, !isPad {
 			UserDefaults.standard.set(true, forKey: seenInnerScreenKey)
 		}
 	}

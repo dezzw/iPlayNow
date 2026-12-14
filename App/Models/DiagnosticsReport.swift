@@ -27,20 +27,27 @@ struct DiagnosticsReport {
 
 	@MainActor
 	private static func summary(settings: StreamSettings, membership: String?, provider: String?) -> String {
-		let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
-		let screen = scene?.screen
+		let scene = DeviceLayout.currentScene()
+		let sceneScreen = scene?.screen
 		let window = scene?.keyWindow?.bounds.size ?? .zero
+		let geometry = scene?.effectiveGeometry
 		let controllers = GCController.controllers().map { "\($0.vendorName ?? "?") (\($0.productCategory))" }
 		let settingsJSON = (try? JSONEncoder().encode(settings)).flatMap { String(data: $0, encoding: .utf8) } ?? "?"
+		let horizontalClass = scene?.traitCollection.horizontalSizeClass
+		let verticalClass = scene?.traitCollection.verticalSizeClass
+		let onMainScreen = sceneScreen.map { $0 === UIScreen.main } ?? false
 
 		return """
 		== iPlayNow diagnostics ==
 		App: \(AppInfo.version), source \(AppInfo.sourceRef)
 		iOS: \(UIDevice.current.systemVersion)
 		Model: \(DeviceLayout.modelIdentifier)
-		Screen: \(size(screen?.bounds.size))pt, \(size(screen?.nativeBounds.size))px, scale \(screen?.scale ?? 0), native scale \(screen?.nativeScale ?? 0), max \(screen?.maximumFramesPerSecond ?? 0) Hz, EDR headroom \(screen?.potentialEDRHeadroom ?? 0)
-		Window: \(size(window))pt, \(orientation(scene?.interfaceOrientation))
-		Foldable: \(DeviceLayout.isFoldable), inner screen: \(DeviceLayout.isInnerScreen(window))
+		Scene screen: \(size(sceneScreen?.bounds.size))pt, \(size(sceneScreen?.nativeBounds.size))px, scale \(sceneScreen?.scale ?? 0), native scale \(sceneScreen?.nativeScale ?? 0), main \(onMainScreen), max \(sceneScreen?.maximumFramesPerSecond ?? 0) Hz, EDR headroom \(sceneScreen?.potentialEDRHeadroom ?? 0)
+		Connected screens: \(UIScreen.screens.count)
+		Effective geometry: \(size(geometry?.coordinateSpace.bounds.size))pt, \(orientation(geometry?.interfaceOrientation)), orientation locked \(geometry?.isInterfaceOrientationLocked ?? false)
+		Window: \(size(window))pt
+		Trait size classes: horizontal \(sizeClass(horizontalClass)), vertical \(sizeClass(verticalClass)), display scale \(DeviceLayout.displayScale(in: scene))
+		Foldable: \(DeviceLayout.isFoldable), inner screen: \(DeviceLayout.isInnerScreen(in: scene))
 		Controllers: \(controllers.isEmpty ? "none" : controllers.joined(separator: ", "))
 		GeForce NOW: \(membership ?? "not signed in")\(provider.map { " via \($0)" } ?? "")
 		Thermal state: \(ProcessInfo.processInfo.thermalState.rawValue), Low Power Mode: \(ProcessInfo.processInfo.isLowPowerModeEnabled)
@@ -99,6 +106,16 @@ struct DiagnosticsReport {
 		case .landscapeLeft: "landscape left"
 		case .landscapeRight: "landscape right"
 		default: "unknown"
+		}
+	}
+
+	private static func sizeClass(_ sizeClass: UIUserInterfaceSizeClass?) -> String {
+		switch sizeClass {
+		case .compact: "compact"
+		case .regular: "regular"
+		case .unspecified: "unspecified"
+		case nil: "?"
+		@unknown default: "unknown"
 		}
 	}
 }

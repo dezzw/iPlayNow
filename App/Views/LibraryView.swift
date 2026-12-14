@@ -138,7 +138,7 @@ struct LibraryView: View {
 				}
 			}
 			.fullScreenCover(item: $playing) { playing in
-				StreamView(game: playing.game, variant: playing.variant)
+				OrientationLockedStreamView(game: playing.game, variant: playing.variant)
 			}
 		}
 		.task {

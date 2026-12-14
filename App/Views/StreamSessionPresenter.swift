@@ -147,8 +147,10 @@ enum StreamSessionPresenter {
 		if AppDelegate.streamOrientationLockHost === retainedContainer {
 			AppDelegate.registerStreamOrientationLockHost(nil)
 		}
-		if let session, #available(iOS 27.1, *) {
-			DeviceLayout.endStreamHingeSession(session)
+		if let session {
+			if #available(iOS 27.1, *) {
+				DeviceLayout.endStreamHingeSession(session)
+			}
 		}
 		retainedContainer = nil
 		if let request {

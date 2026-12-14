@@ -58,8 +58,7 @@ enum DeviceLayout {
 		guard hingeFoldState != previousDerived else { return }
 		let status = (storedHingeContext as? DeviceHingeContext)?.hinge.map { String(describing: $0.status) } ?? "none"
 		log.notice(
-			"Hinge fold state \(String(describing: hingeFoldState), privacy: .public) " +
-				"(status \(status, privacy: .public), source \(String(describing: source), privacy: .public))"
+			"Hinge fold state \(String(describing: hingeFoldState), privacy: .public) (status \(status, privacy: .public), source \(String(describing: source), privacy: .public))"
 		)
 		AppDelegate.hingeOrGeometryChanged()
 	}
@@ -158,9 +157,7 @@ enum DeviceLayout {
 	static func noteWindowSize(_ size: CGSize, scene: UIWindowScene? = nil) {
 		let scene = scene ?? currentScene()
 		log.notice(
-			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, " +
-				"scale \(displayScale(in: scene), privacy: .public), " +
-				"foldable \(isFoldable, privacy: .public), folded \(isFolded(size), privacy: .public)"
+			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, scale \(displayScale(in: scene), privacy: .public), foldable \(isFoldable, privacy: .public), folded \(isFolded(size), privacy: .public)"
 		)
 	}
 

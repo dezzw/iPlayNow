@@ -182,6 +182,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	}
 
 	static func hingeOrGeometryChanged() {
+		OuterDisplayOrientation.noteHingeOrGeometryChanged()
 		updateLock()
 		NotificationCenter.default.post(name: .deviceFoldStateDidChange, object: nil)
 	}
@@ -193,6 +194,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		guard #available(iOS 26.0, *) else { return }
 		guard let size = scene.keyWindow?.bounds.size, size.width > 0, size.height > 0 else { return }
 		DeviceLayout.noteWindowSize(size, scene: scene)
+		OuterDisplayOrientation.noteStreamGeometry(scene: scene)
 		hingeOrGeometryChanged()
 		let orientationChanged = previousGeometry.interfaceOrientation != scene.effectiveGeometry.interfaceOrientation
 		if orientationChanged {

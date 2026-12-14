@@ -76,6 +76,8 @@ struct StreamView: View {
 		}
 	}
 
+	private var pauseWhenFolded: Bool { settingsStore.settings.pauseWhenFolded }
+
 	private var acceptsScreenInput: Bool {
 		guard let session else { return false }
 		return session.state == .streaming && !folded && !portrait && streamSceneActive && !showMenu
@@ -99,8 +101,12 @@ struct StreamView: View {
 			refreshControllerPresence()
 		}
 		.onDisappear(perform: stop)
-		.onReceive(NotificationCenter.default.publisher(for: .sceneInterfaceOrientationDidChange)) { _ in
+		.onReceive(NotificationCenter.default.publisher(for: .sceneInterfaceOrientationDidChange)) { notification in
 			// Landscape ↔ landscape keeps the same window size; geometry carries the new orientation.
+			if let scene = notification.object as? UIWindowScene {
+				OuterDisplayOrientation.logInterfaceOrientation(scene, context: "orientation")
+				OuterDisplayOrientation.noteStreamGeometry(scene: scene)
+			}
 			update()
 		}
 		.onReceive(NotificationCenter.default.publisher(for: .deviceFoldStateDidChange)) { _ in
@@ -134,7 +140,10 @@ struct StreamView: View {
 		.onChange(of: phone.isHot) { _, hot in
 			if hot, settings.fps > 30 { flashHeatWarning() }
 		}
-		.onChange(of: settings) { _, new in session?.apply(new) }
+		.onChange(of: settings) { _, new in
+			session?.apply(new)
+			update()
+		}
 		.onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { notification in
 			guard matchesStreamScene(notification) else { return }
 			streamSceneActive = false
@@ -351,9 +360,8 @@ struct StreamView: View {
 		AppDelegate.setStreaming(false)
 	}
 
-	/// On a foldable, streaming only happens on the inner screen: we wait for the
-	/// unfold before launching, and pause if it's folded mid-session.
-	/// iPhones play in landscape, while an iPad plays in any window shape.
+	/// Foldable phones wait on the inner screen by default; with pause-when-folded off,
+	/// the outer screen can play in landscape. iPhones play in landscape; iPad in any shape.
 	private func updateFolded(_ size: CGSize) {
 		guard size.width > 0, size.height > 0 else { return }
 		windowSize = size
@@ -361,13 +369,36 @@ struct StreamView: View {
 		update()
 	}
 
+	private func streamWindowScene() -> UIWindowScene? {
+		AppDelegate.streamOrientationLockHost?.lockHost.view.window?.windowScene
+			?? DeviceLayout.currentScene()
+	}
+
+	private func portraitBlocksPlay(size: CGSize, hingeClosed: Bool) -> Bool {
+		guard !DeviceLayout.isPad else { return false }
+		if hingeClosed, !pauseWhenFolded {
+			if let orientation = interfaceOrientation {
+				return !orientation.isLandscape
+			}
+			return size.height > size.width
+		}
+		return !hingeClosed && size.height > size.width
+	}
+
 	private func update() {
 		let size = windowSize
 		guard size.width > 0, size.height > 0 else { return }
-		let isFolded = DeviceLayout.isFolded(size)
-		folded = isFolded
-		portrait = !isFolded && !DeviceLayout.isPad && size.height > size.width
-		let canPlay = !isFolded && !portrait
+		let hingeClosed = DeviceLayout.isFolded(size)
+		folded = hingeClosed && pauseWhenFolded
+		portrait = portraitBlocksPlay(size: size, hingeClosed: hingeClosed)
+		let canPlay = !folded && !portrait
+		OuterDisplayOrientation.maybeRequestLandscape(
+			scene: streamWindowScene(),
+			pauseWhenFolded: pauseWhenFolded,
+			portraitBlocksPlay: portrait,
+			menuOpen: showMenu,
+			streaming: true
+		)
 		guard session != nil else {
 			if canPlay && !needsController && streamSceneActive { startSession() }
 			return

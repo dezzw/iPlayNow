@@ -145,12 +145,18 @@ enum DeviceLayout {
 
 	/// True only after a confirmed `.closed` hinge status (outer display).
 	@MainActor
-	static func isFolded(_ size: CGSize) -> Bool {
+	static var isHingeClosed: Bool {
 		guard !isPad else { return false }
 		if #available(iOS 27.1, *) {
 			return hingeFoldState == .closed
 		}
 		return false
+	}
+
+	@MainActor
+	static func isFolded(_ size: CGSize) -> Bool {
+		_ = size
+		return isHingeClosed
 	}
 
 	@MainActor

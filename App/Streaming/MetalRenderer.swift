@@ -921,6 +921,7 @@ final class StreamMetalView: UIView {
 		didSet { if highRefresh != oldValue { updateDisplayLink() } }
 	}
 	private var displayLink: CADisplayLink?
+	private weak var displayLinkScreen: UIScreen?
 
 	init(renderer: MetalRenderer) {
 		self.renderer = renderer
@@ -969,6 +970,11 @@ final class StreamMetalView: UIView {
 
 	override func layoutSubviews() {
 		super.layoutSubviews()
+		let screen = window?.screen
+		if screen !== displayLinkScreen {
+			displayLinkScreen = screen
+			updateDisplayLink()
+		}
 		// Native scale: render at the panel's real resolution, not the UIKit point scale
 		let scale = window?.screen.nativeScale ?? UIScreen.main.nativeScale
 		contentScaleFactor = scale

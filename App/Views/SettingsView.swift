@@ -210,6 +210,7 @@ private struct DisplaySettingsPage: View {
 		]
 		if UIScreen.main.maximumFramesPerSecond > 60 { rows.append(.toggle("120hz", $settings.highRefreshDisplay)) }
 		rows.append(.toggle("framegen", $settings.frameGeneration))
+		rows.append(.toggle("pauseWhenFolded", $settings.pauseWhenFolded))
 		rows.append(.picker("stats", $settings.statsMode, StatsMode.allCases))
 		return rows
 	}
@@ -259,6 +260,13 @@ private struct DisplaySettingsPage: View {
 				.gamepadRow("stats")
 			} footer: {
 				Text("Stats sit in the black bar above the picture. Simple shows the essentials, Advanced shows everything.")
+			}
+
+			Section {
+				Toggle("合上暂停", isOn: $settings.pauseWhenFolded)
+					.gamepadRow("pauseWhenFolded")
+			} footer: {
+				Text("On a foldable iPhone, folding pauses the stream and waits for the inner screen. Turn off to keep playing on the outer screen in landscape, including when you cold-start while the phone is closed.")
 			}
 		}
 		.settingsPage("Display")

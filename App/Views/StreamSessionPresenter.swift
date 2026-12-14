@@ -1,12 +1,21 @@
 import SwiftUI
 import UIKit
 
-/// Presents the stream screen with a UIKit `present(_:animated:)` full-screen modal so
-/// `StreamOrientationLockContainerController` is the presented view controller (TN3192).
+private struct StreamHingeSessionIDKey: EnvironmentKey {
+	static let defaultValue: UUID? = nil
+}
+
+extension EnvironmentValues {
+	var streamHingeSessionID: UUID? {
+		get { self[StreamHingeSessionIDKey.self] }
+		set { self[StreamHingeSessionIDKey.self] = newValue }
+	}
+}
+
+/// Presents the stream screen via UIKit `.fullScreen` so orientation lock applies (TN3192).
 @MainActor
 enum StreamSessionPresenter {
-	private struct PendingPresent {
-		let generation: UInt
+	private struct Request {
 		let game: GFNGame
 		let variant: GFNGameVariant
 		let accounts: GFNAccountStore
@@ -16,10 +25,17 @@ enum StreamSessionPresenter {
 		let onFailure: () -> Void
 	}
 
-	private static weak var presentedContainer: StreamOrientationLockContainerController?
-	private static var pendingPresent: PendingPresent?
-	private static var presentGeneration: UInt = 0
-	private static var finishedDismissContainerIDs = Set<ObjectIdentifier>()
+	/// `idle` → `presenting` → `presented` → `dismissing` → `idle`. At most one `queued` request.
+	private enum State: Equatable {
+		case idle
+		case presenting(session: UUID)
+		case presented(session: UUID)
+		case dismissing(session: UUID)
+	}
+
+	private static var state: State = .idle
+	private static weak var container: StreamOrientationLockContainerController?
+	private static var queued: Request?
 
 	static func present(
 		game: GFNGame,
@@ -30,223 +46,158 @@ enum StreamSessionPresenter {
 		bitrateMemory: BitrateMemory,
 		onFailure: @escaping () -> Void = {}
 	) {
-		presentGeneration &+= 1
-		let request = PendingPresent(
-			generation: presentGeneration,
+		queued = Request(
 			game: game, variant: variant,
 			accounts: accounts, settings: settings, gameSettings: gameSettings,
 			bitrateMemory: bitrateMemory, onFailure: onFailure
 		)
-
-		// A newer tap replaces any queued present so the library never stays stuck.
-		pendingPresent = request
-
-		if let existing = activeStreamContainer() {
-			if existing.isBeingDismissed {
-				return
-			}
-			existing.dismiss(animated: true)
-			return
-		}
-
-		presentedContainer = nil
-		presentNow(request)
-	}
-
-	private static func presentNow(_ request: PendingPresent) {
-		guard pendingPresent != nil else { return }
-
-		resolvePresentationHost(generation: request.generation) { host in
-			guard request.generation == presentGeneration, pendingPresent?.generation == request.generation else {
-				return
-			}
-			guard let host else {
-				log.error("Stream present failed: no presentation host")
-				clearPending(for: request)
-				request.onFailure()
-				return
-			}
-			if host.isBeingDismissed {
-				log.error("Stream present failed: host still dismissing")
-				clearPending(for: request)
-				request.onFailure()
-				return
-			}
-			if host.viewIfLoaded?.window == nil {
-				log.error("Stream present failed: host not in a window")
-				clearPending(for: request)
-				request.onFailure()
-				return
-			}
-			if let stream = host.presentedViewController as? StreamOrientationLockContainerController,
-			   stream.presentingViewController != nil {
-				if stream.isBeingPresented {
-					pendingPresent = request
-					return
-				}
-				if stream.isBeingDismissed {
-					pendingPresent = request
-					return
-				}
-				pendingPresent = request
-				stream.dismiss(animated: true)
-				return
-			}
-			if let blocking = host.presentedViewController, !(blocking is StreamOrientationLockContainerController) {
-				log.error("Stream present failed: host already presenting")
-				clearPending(for: request)
-				request.onFailure()
-				return
-			}
-
-			let rootView = StreamView(game: request.game, variant: request.variant)
-				.modifier(StreamHingeTrackingModifier())
-				.environment(request.accounts)
-				.environment(request.settings)
-				.environment(request.gameSettings)
-				.environment(request.bitrateMemory)
-
-			let container = StreamOrientationLockContainerController(rootView: AnyView(rootView))
-			container.modalPresentationStyle = .fullScreen
-			AppDelegate.registerStreamOrientationLockHost(container)
-
-			host.present(container, animated: true) {
-				guard request.generation == presentGeneration else {
-					if container.presentingViewController != nil {
-						container.dismiss(animated: false)
-					}
-					AppDelegate.registerStreamOrientationLockHost(nil)
-					return
-				}
-				if container.presentingViewController != nil, !container.isBeingDismissed {
-					presentedContainer = container
-					if pendingPresent?.generation == request.generation {
-						pendingPresent = nil
-					}
-				} else {
-					log.error("Stream present failed: container not in hierarchy after animation")
-					AppDelegate.registerStreamOrientationLockHost(nil)
-					clearPending(for: request)
-					request.onFailure()
-				}
-			}
-		}
-	}
-
-	private static func clearPending(for request: PendingPresent) {
-		if pendingPresent?.generation == request.generation {
-			pendingPresent = nil
-		}
-	}
-
-	private static func activeStreamContainer() -> StreamOrientationLockContainerController? {
-		if let cached = presentedContainer, cached.presentingViewController != nil {
-			return cached
-		}
-		guard let root = DeviceLayout.currentScene()?.keyWindow?.rootViewController else { return nil }
-		var top = root
-		while let presented = top.presentedViewController {
-			if let stream = presented as? StreamOrientationLockContainerController {
-				return stream
-			}
-			top = presented
-		}
-		return nil
+		pump()
 	}
 
 	static func dismissIfPresented() {
-		pendingPresent = nil
-		presentGeneration &+= 1
-		guard let container = activeStreamContainer() else { return }
-		guard !container.isBeingDismissed else { return }
+		queued = nil
+		switch state {
+		case .idle:
+			return
+		case .presenting(let session), .presented(let session):
+			guard let container, container.streamSessionID == session, !container.isBeingDismissed else { return }
+			startDismiss(session: session, container: container)
+		case .dismissing:
+			return
+		}
+	}
+
+	static func streamDidAppear(_ container: StreamOrientationLockContainerController) {
+		guard case .presenting(let session) = state, container.streamSessionID == session else { return }
+		state = .presented(session: session)
+		queued = nil
+	}
+
+	static func streamDidDisappear(_ container: StreamOrientationLockContainerController) {
+		guard case .dismissing(let session) = state, container.streamSessionID == session else { return }
+		completeDismiss(session: session)
+	}
+
+	// MARK: - State machine
+
+	private static func pump() {
+		switch state {
+		case .idle:
+			guard queued != nil else { return }
+			tryPresent()
+		case .presented(let session):
+			guard queued != nil, let container, container.streamSessionID == session else { return }
+			startDismiss(session: session, container: container)
+		case .presenting, .dismissing:
+			break
+		}
+	}
+
+	private static func tryPresent() {
+		withLibraryHost { host in
+			guard case .idle = state, let request = queued else { return }
+
+			guard let host, canPresent(on: host) else {
+				log.error("Stream present failed: no presentable host")
+				queued = nil
+				request.onFailure()
+				return
+			}
+
+			let session = UUID()
+			let box = makeContainer(request, session: session)
+			box.streamSessionID = session
+			if #available(iOS 27.1, *) {
+				DeviceLayout.beginStreamHingeSession(session)
+			}
+
+			state = .presenting(session: session)
+			container = box
+			AppDelegate.registerStreamOrientationLockHost(box)
+			host.present(box, animated: true)
+		}
+	}
+
+	private static func startDismiss(session: UUID, container: StreamOrientationLockContainerController) {
+		state = .dismissing(session: session)
 		container.dismiss(animated: true)
 	}
 
-	private static func finishDismiss(_ container: StreamOrientationLockContainerController) {
-		let containerID = ObjectIdentifier(container)
-		guard finishedDismissContainerIDs.insert(containerID).inserted else { return }
-
+	private static func completeDismiss(session: UUID) {
+		guard case .dismissing(let active) = state, active == session else { return }
+		state = .idle
 		if AppDelegate.streamOrientationLockHost === container {
 			AppDelegate.registerStreamOrientationLockHost(nil)
 		}
-		if presentedContainer === container {
-			presentedContainer = nil
-		}
 		if #available(iOS 27.1, *) {
-			DeviceLayout.clearHingeSource(.stream)
+			DeviceLayout.endStreamHingeSession(session)
 		}
-		runPendingPresentIfNeeded()
+		container = nil
+		pump()
 	}
 
-	private static func runPendingPresentIfNeeded() {
-		guard pendingPresent != nil else { return }
-		presentNow(pendingPresent!)
+	private static func makeContainer(_ request: Request, session: UUID) -> StreamOrientationLockContainerController {
+		let rootView = StreamView(game: request.game, variant: request.variant)
+			.modifier(StreamHingeTrackingModifier())
+			.environment(\.streamHingeSessionID, session)
+			.environment(request.accounts)
+			.environment(request.settings)
+			.environment(request.gameSettings)
+			.environment(request.bitrateMemory)
+
+		let box = StreamOrientationLockContainerController(rootView: AnyView(rootView))
+		box.modalPresentationStyle = .fullScreen
+		return box
 	}
 
-	/// Skips stream modals; waits for a dismissing sheet/VC via transition completion (no timer).
-	private static func resolvePresentationHost(
-		generation: UInt,
-		completion: @escaping (UIViewController?) -> Void
-	) {
+	// MARK: - Host resolution (no timers)
+
+	private static func canPresent(on host: UIViewController) -> Bool {
+		guard host.viewIfLoaded?.window != nil, !host.isBeingDismissed else { return false }
+		guard let presented = host.presentedViewController else { return true }
+		if presented is StreamOrientationLockContainerController {
+			return presented.isBeingDismissed
+		}
+		return false
+	}
+
+	private static func withLibraryHost(_ body: @escaping (UIViewController?) -> Void) {
 		guard let root = DeviceLayout.currentScene()?.keyWindow?.rootViewController else {
-			completion(nil)
+			body(nil)
+			return
+		}
+		let host = libraryHost(from: root)
+
+		if host.isBeingDismissed {
+			waitForTransition(on: host, root: root, body: body)
+			return
+		}
+		if let sheet = host.presentedViewController, sheet.isBeingDismissed {
+			waitForTransition(on: sheet, root: root, body: body)
 			return
 		}
 
-		let top = topPresenter(from: root)
-
-		if top.isBeingDismissed {
-			waitForDismissal(of: top, root: root, generation: generation, completion: completion)
-			return
-		}
-		if let sheet = top.presentedViewController, sheet.isBeingDismissed {
-			waitForDismissal(of: sheet, root: root, generation: generation, completion: completion)
-			return
-		}
-
-		let host = top
-		if host.viewIfLoaded?.window == nil {
-			completion(nil)
-			return
-		}
-		completion(host)
+		let settled = libraryHost(from: root)
+		body(canPresent(on: settled) ? settled : nil)
 	}
 
-	private static func waitForDismissal(
-		of controller: UIViewController,
+	private static func waitForTransition(
+		on controller: UIViewController,
 		root: UIViewController,
-		generation: UInt,
-		completion: @escaping (UIViewController?) -> Void
+		body: @escaping (UIViewController?) -> Void
 	) {
-		if controller.isBeingDismissed {
-			guard let coordinator = controller.transitionCoordinator else {
-				completion(nil)
-				return
-			}
+		if let coordinator = controller.transitionCoordinator {
 			coordinator.animate(alongsideTransition: nil) { _ in
-				guard generation == presentGeneration else {
-					completion(nil)
-					return
-				}
-				let host = topPresenter(from: root)
-				if host.isBeingDismissed || host.viewIfLoaded?.window == nil {
-					completion(nil)
-					return
-				}
-				completion(host)
+				let host = libraryHost(from: root)
+				body(canPresent(on: host) ? host : nil)
 			}
 			return
 		}
-
-		let host = topPresenter(from: root)
-		if host.viewIfLoaded?.window == nil {
-			completion(nil)
-			return
-		}
-		completion(host)
+		let host = libraryHost(from: root)
+		body(canPresent(on: host) ? host : nil)
 	}
 
-	private static func topPresenter(from root: UIViewController) -> UIViewController {
+	private static func libraryHost(from root: UIViewController) -> UIViewController {
 		var top = root
 		while let presented = top.presentedViewController {
 			if presented is StreamOrientationLockContainerController {
@@ -256,18 +207,16 @@ enum StreamSessionPresenter {
 		}
 		return top
 	}
-
-	static func streamContainerWasDismissed(_ container: StreamOrientationLockContainerController) {
-		finishDismiss(container)
-	}
 }
 
-/// Forwards hinge updates while the stream modal is the foreground hierarchy (iOS 27.1+).
+/// Forwards hinge updates while the stream modal is active (iOS 27.1+).
 struct StreamHingeTrackingModifier: ViewModifier {
+	@Environment(\.streamHingeSessionID) private var streamSessionID
+
 	func body(content: Content) -> some View {
-		if #available(iOS 27.1, *) {
+		if #available(iOS 27.1, *), let streamSessionID {
 			content.onHingeChange { _, context in
-				DeviceLayout.updateHingeContext(context, from: .stream)
+				DeviceLayout.updateHingeContext(context, from: .stream, streamSession: streamSessionID)
 			}
 		} else {
 			content

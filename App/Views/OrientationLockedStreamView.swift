@@ -10,6 +10,8 @@ final class OrientationLockHostingController<Content: View>: UIHostingController
 
 /// UIKit full-screen modal root. Forwards lock and status-bar / gesture preferences to the hosting child.
 final class StreamOrientationLockContainerController: UIViewController {
+	/// Ties hinge callbacks and teardown to one stream presentation.
+	var streamSessionID: UUID?
 	let lockHost: OrientationLockHostingController<AnyView>
 
 	init(rootView: AnyView) {
@@ -60,13 +62,13 @@ final class StreamOrientationLockContainerController: UIViewController {
 		setNeedsStatusBarAppearanceUpdate()
 		setNeedsUpdateOfHomeIndicatorAutoHidden()
 		setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+		StreamSessionPresenter.streamDidAppear(self)
 	}
 
 	override func viewDidDisappear(_ animated: Bool) {
 		super.viewDidDisappear(animated)
-		if isBeingDismissed || navigationController?.isBeingDismissed == true {
-			StreamSessionPresenter.streamContainerWasDismissed(self)
-		}
+		guard isBeingDismissed || presentingViewController == nil else { return }
+		StreamSessionPresenter.streamDidDisappear(self)
 	}
 }
 

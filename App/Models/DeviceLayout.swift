@@ -24,6 +24,8 @@ enum DeviceLayout {
 	@MainActor private static var hingeFoldState: HingeFoldState = .unknown
 	/// Per-source hinge payloads (values are `DeviceHingeContext` on iOS 27.1+).
 	@MainActor private static var hingeContexts: [HingeSource: Any] = [:]
+	/// Active stream presentation; stream hinge updates must match this id.
+	@MainActor private static var activeStreamHingeSession: UUID?
 	/// Type-erased latest merged `DeviceHingeContext` for diagnostics (stream preferred).
 	@MainActor private static var storedHingeContext: Any?
 
@@ -46,18 +48,17 @@ enum DeviceLayout {
 	/// Merged hinge update from app root or stream UI (iOS 27.1+).
 	@available(iOS 27.1, *)
 	@MainActor
-	static func updateHingeContext(_ context: DeviceHingeContext, from source: HingeSource) {
+	static func updateHingeContext(_ context: DeviceHingeContext, from source: HingeSource, streamSession: UUID? = nil) {
+		if source == .stream, streamSession != activeStreamHingeSession { return }
 		hingeContexts[source] = context
 		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
 
 		let previousDerived = hingeFoldState
-		let nextDerived = derivedFoldState()
-		hingeFoldState = nextDerived
-
-		guard nextDerived != previousDerived else { return }
+		hingeFoldState = derivedFoldState()
+		guard hingeFoldState != previousDerived else { return }
 		let status = (storedHingeContext as? DeviceHingeContext)?.hinge.map { String(describing: $0.status) } ?? "none"
 		log.notice(
-			"Hinge fold state \(String(describing: nextDerived), privacy: .public) " +
+			"Hinge fold state \(String(describing: hingeFoldState), privacy: .public) " +
 				"(status \(status, privacy: .public), source \(String(describing: source), privacy: .public))"
 		)
 		AppDelegate.hingeOrGeometryChanged()
@@ -65,15 +66,29 @@ enum DeviceLayout {
 
 	@available(iOS 27.1, *)
 	@MainActor
-	static func clearHingeSource(_ source: HingeSource) {
+	static func beginStreamHingeSession(_ session: UUID) {
+		activeStreamHingeSession = session
+		hingeContexts.removeValue(forKey: .stream)
+		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
+	}
+
+	@available(iOS 27.1, *)
+	@MainActor
+	static func endStreamHingeSession(_ session: UUID) {
+		guard activeStreamHingeSession == session else { return }
+		activeStreamHingeSession = nil
+		removeHingeSource(.stream)
+	}
+
+	@available(iOS 27.1, *)
+	@MainActor
+	private static func removeHingeSource(_ source: HingeSource) {
 		guard hingeContexts[source] != nil else { return }
 		hingeContexts.removeValue(forKey: source)
 		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
-
 		let previousDerived = hingeFoldState
-		let nextDerived = derivedFoldState()
-		hingeFoldState = nextDerived
-		guard nextDerived != previousDerived else { return }
+		hingeFoldState = derivedFoldState()
+		guard hingeFoldState != previousDerived else { return }
 		AppDelegate.hingeOrGeometryChanged()
 	}
 

@@ -96,15 +96,12 @@ enum DeviceLayout {
 		isInnerScreen(in: currentScene())
 	}
 
-	/// True on the outer display, or while hinge state is still unknown (do not start on outer).
+	/// True only after a confirmed `.closed` hinge status (outer display).
 	@MainActor
 	static func isFolded(_ size: CGSize) -> Bool {
 		guard !isPad else { return false }
 		if #available(iOS 27.1, *) {
-			switch hingeFoldState {
-			case .unknown, .closed: return true
-			case .inner, .notFoldable: return false
-			}
+			return hingeFoldState == .closed
 		}
 		return false
 	}

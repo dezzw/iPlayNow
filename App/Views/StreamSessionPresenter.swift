@@ -141,7 +141,7 @@ enum StreamSessionPresenter {
 			completeDismiss(session: session)
 			pump()
 		}
-		if !container.isBeingDismissed, !container.isBeingPresented, retainedContainer === container {
+		if !container.isBeingDismissed {
 			state = .presented(session: session)
 			pendingDismiss = true
 		}

@@ -1,0 +1,41 @@
+# Compile-check every pull request (unsigned; no IPA or release steps).
+name: PR build
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          brew install xcodegen
+          xcodebuild -downloadComponent MetalToolchain || true
+
+      - name: Xcode and iOS SDK versions
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          echo "iphoneos SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Prepare and build
+        run: |
+          scripts/prepare-frameworks.sh
+          xcodegen generate
+          xcodebuild -project iPlayNow.xcodeproj -scheme iPlayNow -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            build

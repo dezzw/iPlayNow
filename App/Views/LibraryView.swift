@@ -25,9 +25,9 @@ struct LibraryView: View {
 
 	/// One launch: the game and which store's copy
 	struct Playing: Identifiable {
+		let id = UUID()
 		let game: GFNGame
 		let variant: GFNGameVariant
-		var id: String { variant.id }
 	}
 
 	private static let spacing: CGFloat = 16

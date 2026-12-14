@@ -76,7 +76,7 @@ private extension StreamSettings {
 		parts.compactMap { $0 }.joined(separator: " · ")
 	}
 
-	var displaySummary: String {
+	@MainActor var displaySummary: String {
 		let upscaling = upscaling.usesMetalFX && !MetalRenderer.supportsMetalFX ? UpscalingMode.sharp : upscaling
 		let hasHighRefresh = DeviceLayout.activeScreenMaximumFramesPerSecond() > 60
 		return Self.summary([

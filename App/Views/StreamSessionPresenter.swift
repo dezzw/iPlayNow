@@ -16,10 +16,23 @@ enum StreamSessionPresenter {
 		bitrateMemory: BitrateMemory,
 		onFailure: @escaping () -> Void = {}
 	) {
-		guard presentedContainer == nil else { return }
+		if let existing = presentedContainer, existing.presentingViewController != nil, !existing.isBeingDismissed {
+			return
+		}
+		if presentedContainer != nil {
+			log.error("Stream present failed: previous stream still dismissing")
+			onFailure()
+			return
+		}
+
 		resolvePresentationHost { host in
 			guard let host else {
 				log.error("Stream present failed: no presentation host")
+				onFailure()
+				return
+			}
+			if host.isBeingDismissed {
+				log.error("Stream present failed: host is dismissing")
 				onFailure()
 				return
 			}
@@ -43,17 +56,27 @@ enum StreamSessionPresenter {
 			container.modalPresentationStyle = .fullScreen
 			AppDelegate.registerStreamOrientationLockHost(container)
 			host.present(container, animated: true)
+
+			guard container.presentingViewController != nil else {
+				log.error("Stream present failed: container not in hierarchy")
+				AppDelegate.registerStreamOrientationLockHost(nil)
+				onFailure()
+				return
+			}
 			presentedContainer = container
 		}
 	}
 
 	static func dismissIfPresented() {
 		guard let container = presentedContainer else { return }
+		guard !container.isBeingDismissed else { return }
 		container.dismiss(animated: true) {
 			if AppDelegate.streamOrientationLockHost === container {
 				AppDelegate.registerStreamOrientationLockHost(nil)
 			}
-			presentedContainer = nil
+			if presentedContainer === container {
+				presentedContainer = nil
+			}
 		}
 	}
 
@@ -83,12 +106,23 @@ enum StreamSessionPresenter {
 		root: UIViewController,
 		completion: @escaping (UIViewController?) -> Void
 	) {
-		if let coordinator = controller.transitionCoordinator {
-			coordinator.animate(alongsideTransition: nil) { _ in
-				completion(topPresenter(from: root))
+		let finish: () -> Void = {
+			let host = topPresenter(from: root)
+			if host.isBeingDismissed {
+				completion(nil)
+			} else {
+				completion(host)
 			}
+		}
+
+		if let coordinator = controller.transitionCoordinator {
+			coordinator.animate(alongsideTransition: nil) { _ in finish() }
+		} else if let parent = controller.presentingViewController,
+			let parentCoordinator = parent.transitionCoordinator
+		{
+			parentCoordinator.animate(alongsideTransition: nil) { _ in finish() }
 		} else {
-			completion(topPresenter(from: controller.presentingViewController ?? root))
+			finish()
 		}
 	}
 

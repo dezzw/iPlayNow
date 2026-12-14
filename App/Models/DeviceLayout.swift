@@ -17,6 +17,8 @@ enum DeviceLayout {
 	}
 
 	@MainActor private static var hingeFoldState: HingeFoldState = .unknown
+	/// True after any callback reported a non-nil hinge (ignore later nil from off-window roots).
+	@MainActor private static var hasSeenDeviceHinge = false
 	/// Type-erased `DeviceHingeContext` (iOS 27.1+ only).
 	@MainActor private static var storedHingeContext: Any?
 
@@ -40,23 +42,31 @@ enum DeviceLayout {
 	@available(iOS 27.1, *)
 	@MainActor
 	static func updateHingeContext(_ context: DeviceHingeContext) {
+		storedHingeContext = context
+
+		guard let hinge = context.hinge else {
+			// Off-window roots after .fullScreen present may report nil; keep last fold state.
+			if hasSeenDeviceHinge { return }
+			guard hingeFoldState != .notFoldable else { return }
+			hingeFoldState = .notFoldable
+			log.notice("Hinge context: no device hinge")
+			AppDelegate.hingeOrGeometryChanged()
+			return
+		}
+
+		hasSeenDeviceHinge = true
 		let nextState: HingeFoldState
-		if let hinge = context.hinge {
-			switch hinge.status {
-			case .closed:
-				nextState = .closed
-			case .fullyOpen, .partiallyOpen:
-				nextState = .inner
-			default:
-				nextState = .inner
-			}
-		} else {
-			nextState = .notFoldable
+		switch hinge.status {
+		case .closed:
+			nextState = .closed
+		case .fullyOpen, .partiallyOpen:
+			nextState = .inner
+		default:
+			nextState = .inner
 		}
 		guard nextState != hingeFoldState else { return }
 		hingeFoldState = nextState
-		storedHingeContext = context
-		let status = context.hinge.map { String(describing: $0.status) } ?? "none"
+		let status = String(describing: hinge.status)
 		log.notice(
 			"Hinge context updated, status \(status, privacy: .public), foldable \(isFoldable, privacy: .public), " +
 				"folded \(isFolded(.zero), privacy: .public)"

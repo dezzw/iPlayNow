@@ -299,7 +299,10 @@ struct StreamView: View {
 	private func matchesStreamScene(_ notification: Notification) -> Bool {
 		guard let scene = notification.object as? UIScene else { return false }
 		guard let windowScene = scene as? UIWindowScene else { return false }
-		return windowScene === DeviceLayout.currentScene()
+		guard let streamScene = AppDelegate.streamOrientationLockHost?.lockHost.view.window?.windowScene else {
+			return windowScene === DeviceLayout.currentScene()
+		}
+		return windowScene === streamScene
 	}
 
 	private func endStream() {

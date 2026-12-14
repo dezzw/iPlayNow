@@ -9,7 +9,6 @@ enum DeviceLayout {
 	/// What to call this device in messages: "phone" or "iPad"
 	static var deviceNoun: String { isPad ? "iPad" : "phone" }
 
-	/// Before the first `onHingeChange` on iOS 27.1+ we do not assume non-foldable hardware.
 	private enum HingeFoldState: Equatable {
 		case unknown
 		case notFoldable
@@ -41,19 +40,22 @@ enum DeviceLayout {
 	@available(iOS 27.1, *)
 	@MainActor
 	static func updateHingeContext(_ context: DeviceHingeContext) {
-		storedHingeContext = context
+		let nextState: HingeFoldState
 		if let hinge = context.hinge {
 			switch hinge.status {
 			case .closed:
-				hingeFoldState = .closed
+				nextState = .closed
 			case .fullyOpen, .partiallyOpen:
-				hingeFoldState = .inner
+				nextState = .inner
 			default:
-				hingeFoldState = .inner
+				nextState = .inner
 			}
 		} else {
-			hingeFoldState = .notFoldable
+			nextState = .notFoldable
 		}
+		guard nextState != hingeFoldState else { return }
+		hingeFoldState = nextState
+		storedHingeContext = context
 		let status = context.hinge.map { String(describing: $0.status) } ?? "none"
 		log.notice(
 			"Hinge context updated, status \(status, privacy: .public), foldable \(isFoldable, privacy: .public), " +
@@ -89,11 +91,6 @@ enum DeviceLayout {
 			return hingeFoldState == .inner
 		}
 		return true
-	}
-
-	@MainActor
-	static func isInnerScreen() -> Bool {
-		isInnerScreen(in: currentScene())
 	}
 
 	/// True only after a confirmed `.closed` hinge status (outer display).

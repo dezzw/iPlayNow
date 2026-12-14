@@ -153,7 +153,9 @@ struct LibraryView: View {
 				settings: settings,
 				gameSettings: gameSettings,
 				bitrateMemory: bitrateMemory
-			)
+			) {
+				playing = nil
+			}
 		}
 		.onReceive(NotificationCenter.default.publisher(for: .streamSessionEndRequested)) { _ in
 			playing = nil

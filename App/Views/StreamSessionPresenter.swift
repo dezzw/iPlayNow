@@ -13,25 +13,38 @@ enum StreamSessionPresenter {
 		accounts: GFNAccountStore,
 		settings: SettingsStore,
 		gameSettings: GameSettingsStore,
-		bitrateMemory: BitrateMemory
+		bitrateMemory: BitrateMemory,
+		onFailure: @escaping () -> Void = {}
 	) {
 		guard presentedContainer == nil else { return }
-		guard let presenter = presentationHost() else {
-			log.error("Stream present failed: no presentation host")
-			return
+		resolvePresentationHost { host in
+			guard let host else {
+				log.error("Stream present failed: no presentation host")
+				onFailure()
+				return
+			}
+			guard host.presentedViewController == nil else {
+				if host.presentedViewController is StreamOrientationLockContainerController {
+					return
+				}
+				log.error("Stream present failed: host already presenting")
+				onFailure()
+				return
+			}
+
+			let rootView = StreamView(game: game, variant: variant)
+				.modifier(StreamHingeTrackingModifier())
+				.environment(accounts)
+				.environment(settings)
+				.environment(gameSettings)
+				.environment(bitrateMemory)
+
+			let container = StreamOrientationLockContainerController(rootView: AnyView(rootView))
+			container.modalPresentationStyle = .fullScreen
+			AppDelegate.registerStreamOrientationLockHost(container)
+			host.present(container, animated: true)
+			presentedContainer = container
 		}
-
-		let rootView = StreamView(game: game, variant: variant)
-			.environment(accounts)
-			.environment(settings)
-			.environment(gameSettings)
-			.environment(bitrateMemory)
-
-		let container = StreamOrientationLockContainerController(rootView: AnyView(rootView))
-		container.modalPresentationStyle = .fullScreen
-		AppDelegate.registerStreamOrientationLockHost(container)
-		presenter.present(container, animated: true)
-		presentedContainer = container
 	}
 
 	static func dismissIfPresented() {
@@ -44,8 +57,42 @@ enum StreamSessionPresenter {
 		}
 	}
 
-	static func presentationHost() -> UIViewController? {
-		guard let root = DeviceLayout.currentScene()?.keyWindow?.rootViewController else { return nil }
+	/// Skips stream modals; waits for a dismissing sheet/VC via transition completion (no timer).
+	private static func resolvePresentationHost(completion: @escaping (UIViewController?) -> Void) {
+		guard let root = DeviceLayout.currentScene()?.keyWindow?.rootViewController else {
+			completion(nil)
+			return
+		}
+
+		let top = topPresenter(from: root)
+
+		if top.isBeingDismissed {
+			waitForDismissal(of: top, root: root, completion: completion)
+			return
+		}
+		if let sheet = top.presentedViewController, sheet.isBeingDismissed {
+			waitForDismissal(of: sheet, root: root, completion: completion)
+			return
+		}
+
+		completion(top)
+	}
+
+	private static func waitForDismissal(
+		of controller: UIViewController,
+		root: UIViewController,
+		completion: @escaping (UIViewController?) -> Void
+	) {
+		if let coordinator = controller.transitionCoordinator {
+			coordinator.animate(alongsideTransition: nil) { _ in
+				completion(topPresenter(from: root))
+			}
+		} else {
+			completion(topPresenter(from: controller.presentingViewController ?? root))
+		}
+	}
+
+	private static func topPresenter(from root: UIViewController) -> UIViewController {
 		var top = root
 		while let presented = top.presentedViewController {
 			if presented is StreamOrientationLockContainerController {
@@ -62,6 +109,19 @@ enum StreamSessionPresenter {
 		}
 		if AppDelegate.streamOrientationLockHost === container {
 			AppDelegate.registerStreamOrientationLockHost(nil)
+		}
+	}
+}
+
+/// Forwards hinge updates while the stream modal is the foreground hierarchy (iOS 27.1+).
+struct StreamHingeTrackingModifier: ViewModifier {
+	func body(content: Content) -> some View {
+		if #available(iOS 27.1, *) {
+			content.onHingeChange { _, context in
+				DeviceLayout.updateHingeContext(context)
+			}
+		} else {
+			content
 		}
 	}
 }

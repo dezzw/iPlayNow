@@ -9,7 +9,7 @@ struct StreamView: View {
 	@Environment(GameSettingsStore.self) private var gameSettings
 	@Environment(GFNAccountStore.self) private var accounts
 	@Environment(BitrateMemory.self) private var bitrateMemory
-	@Environment(\.scenePhase) private var scenePhase
+	@State private var streamSceneActive = true
 	@State private var session: StreamSession?
 	@State private var showMenu = false
 	@State private var showMenuButton = false
@@ -78,7 +78,7 @@ struct StreamView: View {
 
 	private var acceptsScreenInput: Bool {
 		guard let session else { return false }
-		return session.state == .streaming && !folded && !portrait && scenePhase == .active && !showMenu
+		return session.state == .streaming && !folded && !portrait && streamSceneActive && !showMenu
 	}
 
 	private var showsVirtualControls: Bool { acceptsScreenInput && wantsVirtualControls }
@@ -135,8 +135,16 @@ struct StreamView: View {
 			if hot, settings.fps > 30 { flashHeatWarning() }
 		}
 		.onChange(of: settings) { _, new in session?.apply(new) }
-		.onChange(of: scenePhase) { _, phase in
-			if phase == .active { refreshControllerPresence() } else { session?.setPaused(true) }
+		.onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { notification in
+			guard matchesStreamScene(notification) else { return }
+			streamSceneActive = false
+			session?.setPaused(true)
+		}
+		.onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { notification in
+			guard matchesStreamScene(notification) else { return }
+			streamSceneActive = true
+			refreshControllerPresence()
+			update()
 		}
 		.sheet(isPresented: $showMenu) { menu }
 		.alert("Use Home as the Xbox button?", isPresented: $showHomeButtonPrompt) {
@@ -288,7 +296,14 @@ struct StreamView: View {
 
 	// MARK: - Lifecycle
 
+	private func matchesStreamScene(_ notification: Notification) -> Bool {
+		guard let scene = notification.object as? UIScene else { return false }
+		guard let windowScene = scene as? UIWindowScene else { return false }
+		return windowScene === DeviceLayout.currentScene()
+	}
+
 	private func endStream() {
+		StreamSessionPresenter.dismissIfPresented()
 		NotificationCenter.default.post(name: .streamSessionEndRequested, object: nil)
 	}
 
@@ -338,8 +353,8 @@ struct StreamView: View {
 	/// iPhones play in landscape, while an iPad plays in any window shape.
 	private func updateFolded(_ size: CGSize) {
 		guard size.width > 0, size.height > 0 else { return }
-		AppDelegate.windowSizeChanged(size)
 		windowSize = size
+		AppDelegate.windowSizeChanged(size)
 		update()
 	}
 
@@ -351,10 +366,10 @@ struct StreamView: View {
 		portrait = !isFolded && !DeviceLayout.isPad && size.height > size.width
 		let canPlay = !isFolded && !portrait
 		guard session != nil else {
-			if canPlay && !needsController && scenePhase == .active { startSession() }
+			if canPlay && !needsController && streamSceneActive { startSession() }
 			return
 		}
-		session?.setPaused(!canPlay || scenePhase != .active)
+		session?.setPaused(!canPlay || !streamSceneActive)
 		if let orientation = interfaceOrientation {
 			session?.input.interfaceOrientation = orientation
 		}

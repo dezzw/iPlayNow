@@ -8,14 +8,14 @@ final class OrientationLockHostingController<Content: View>: UIHostingController
 	}
 }
 
-/// UIKit full-screen modal root. Forwards `childForInterfaceOrientationLock` to the hosting
-/// child so UIKit reads `prefersInterfaceOrientationLocked` ([TN3192](https://developer.apple.com/documentation/technotes/tn3192-migrating-your-app-from-the-deprecated-uirequiresfullscreen-key)).
+/// UIKit full-screen modal root. Forwards lock and status-bar / gesture preferences to the hosting child.
 final class StreamOrientationLockContainerController: UIViewController {
 	let lockHost: OrientationLockHostingController<AnyView>
 
 	init(rootView: AnyView) {
 		lockHost = OrientationLockHostingController(rootView: rootView)
 		super.init(nibName: nil, bundle: nil)
+		overrideUserInterfaceStyle = .dark
 	}
 
 	@available(*, unavailable)
@@ -28,8 +28,21 @@ final class StreamOrientationLockContainerController: UIViewController {
 		lockHost
 	}
 
+	override var childForStatusBarHidden: UIViewController? {
+		lockHost
+	}
+
+	override var childForHomeIndicatorAutoHidden: UIViewController? {
+		lockHost
+	}
+
+	override var childForScreenEdgesDeferringSystemGestures: UIViewController? {
+		lockHost
+	}
+
 	override func viewDidLoad() {
 		super.viewDidLoad()
+		view.backgroundColor = .black
 		addChild(lockHost)
 		lockHost.view.translatesAutoresizingMaskIntoConstraints = false
 		view.addSubview(lockHost.view)
@@ -40,6 +53,13 @@ final class StreamOrientationLockContainerController: UIViewController {
 			lockHost.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 		])
 		lockHost.didMove(toParent: self)
+	}
+
+	override func viewDidAppear(_ animated: Bool) {
+		super.viewDidAppear(animated)
+		setNeedsStatusBarAppearanceUpdate()
+		setNeedsUpdateOfHomeIndicatorAutoHidden()
+		setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
 	}
 
 	override func viewDidDisappear(_ animated: Bool) {

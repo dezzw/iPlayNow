@@ -133,6 +133,14 @@ enum DeviceLayout {
 		return scene?.traitCollection.displayScale ?? UITraitCollection.current.displayScale
 	}
 
+	/// Maximum refresh rate for the stream window when active, otherwise the foreground scene, then `UIScreen.main`.
+	@MainActor
+	static func activeScreenMaximumFramesPerSecond() -> Int {
+		let streamScreen = AppDelegate.streamOrientationLockHost?.lockHost.view.window?.screen
+		let sceneScreen = streamScreen ?? currentScene()?.screen
+		return sceneScreen?.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
+	}
+
 	/// True when streaming on the inner display (fully or partially open).
 	@MainActor
 	static func isInnerScreen(in scene: UIWindowScene? = nil) -> Bool {

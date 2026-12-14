@@ -167,6 +167,7 @@ struct StreamView: View {
 			if !accepts { showKeyboard = false }
 		}
 		.onChange(of: showMenu) { _, open in
+			logStreamOrientationLockProbe(menuOpen: open)
 			session?.setInputHeld(open)
 			if !open {
 				menuNavigation.path.removeAll()
@@ -368,6 +369,20 @@ struct StreamView: View {
 		windowSize = size
 		AppDelegate.windowSizeChanged(size)
 		update()
+	}
+
+	private func logStreamOrientationLockProbe(menuOpen: Bool) {
+		let appLock = AppDelegate.lockOrientation
+		let hostPrefersLocked: String
+		if #available(iOS 26.0, *) {
+			let prefers = AppDelegate.streamOrientationLockHost?.lockHost.prefersInterfaceOrientationLocked
+			hostPrefersLocked = prefers.map { String($0) } ?? "no host"
+		} else {
+			hostPrefersLocked = "n/a"
+		}
+		log.notice(
+			"Stream orientation lock probe menu \(menuOpen ? "open" : "closed", privacy: .public), AppDelegate.lockOrientation \(appLock, privacy: .public), lock host prefersInterfaceOrientationLocked \(hostPrefersLocked, privacy: .public)"
+		)
 	}
 
 	private func streamWindowScene() -> UIWindowScene? {

@@ -78,7 +78,7 @@ private extension StreamSettings {
 
 	var displaySummary: String {
 		let upscaling = upscaling.usesMetalFX && !MetalRenderer.supportsMetalFX ? UpscalingMode.sharp : upscaling
-		let hasHighRefresh = UIScreen.main.maximumFramesPerSecond > 60
+		let hasHighRefresh = DeviceLayout.activeScreenMaximumFramesPerSecond() > 60
 		return Self.summary([
 			displayMode.label,
 			upscaling.label,
@@ -208,7 +208,7 @@ private struct DisplaySettingsPage: View {
 			GamepadRow.picker("picture", $settings.displayMode, DisplayMode.allCases),
 			.picker("upscaling", upscalingSelection, upscalingOptions),
 		]
-		if UIScreen.main.maximumFramesPerSecond > 60 { rows.append(.toggle("120hz", $settings.highRefreshDisplay)) }
+		if DeviceLayout.activeScreenMaximumFramesPerSecond() > 60 { rows.append(.toggle("120hz", $settings.highRefreshDisplay)) }
 		rows.append(.toggle("framegen", $settings.frameGeneration))
 		rows.append(.toggle("pauseWhenFolded", $settings.pauseWhenFolded))
 		rows.append(.picker("stats", $settings.statsMode, StatsMode.allCases))
@@ -238,7 +238,7 @@ private struct DisplaySettingsPage: View {
 			}
 
 			Section {
-				if UIScreen.main.maximumFramesPerSecond > 60 {
+				if DeviceLayout.activeScreenMaximumFramesPerSecond() > 60 {
 					Toggle("120 Hz screen", isOn: $settings.highRefreshDisplay)
 						.gamepadRow("120hz")
 				}
@@ -247,7 +247,7 @@ private struct DisplaySettingsPage: View {
 			} header: {
 				Text("Smoothness")
 			} footer: {
-				if UIScreen.main.maximumFramesPerSecond > 60 {
+				if DeviceLayout.activeScreenMaximumFramesPerSecond() > 60 {
 					Text("120 Hz screen gets each frame on screen sooner, for a little more battery.")
 				}
 				Text("Frame generation makes an extra frame between each pair the stream sends, so 30 fps looks like 60 and 60 like 120, for half a frame of extra delay. 60 fps needs the 120 Hz screen. The FG button in the bottom-right corner of the stream turns it on and off.")

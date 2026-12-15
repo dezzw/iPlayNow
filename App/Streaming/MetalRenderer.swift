@@ -992,11 +992,17 @@ final class StreamMetalView: UIView {
 		let size = CGSize(width: (content.width * scale).rounded(), height: (content.height * scale).rounded())
 		renderer.setDrawableSize(size)
 		CATransaction.commit()
-		// Horizontal: use max(left, right) so Duo's asymmetric vertical bar does not
-		// pull D-pad / face buttons to one edge. Vertical: keep real top/bottom insets.
+		// Inner screen: max(left, right) keeps D-pad / face buttons clear of Duo's
+		// asymmetric vertical bar on both sides. Outer cover has no bar — use the
+		// real insets so controls can sit near the edges like on the inner panel.
 		let insets = safeAreaInsets
-		let side = max(insets.left, insets.right)
-		let area = bounds.inset(by: UIEdgeInsets(top: insets.top, left: side, bottom: insets.bottom, right: side))
+		let area: CGRect
+		if DeviceLayout.isHingeClosed {
+			area = bounds.inset(by: insets)
+		} else {
+			let side = max(insets.left, insets.right)
+			area = bounds.inset(by: UIEdgeInsets(top: insets.top, left: side, bottom: insets.bottom, right: side))
+		}
 		let buttonY = bottomSystemButtonY(in: area)
 		if controls.frame != bounds || controlsArea != area || systemButtonY != buttonY {
 			resetTouches()

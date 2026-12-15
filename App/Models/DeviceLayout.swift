@@ -189,6 +189,22 @@ enum DeviceLayout {
 		return CGSize(width: size.height, height: size.width)
 	}
 
+	/// Horizontal padding for stream controls / overlays.
+	/// - Inner: `max(left, right)` so Duo's vertical bar stays clear on both sides.
+	/// - Outer: keep the cutout side at its real inset; soft-mirror only part of that
+	///   gap on the open side so clusters stay near the edges without full `max` pull-in.
+	@MainActor
+	static func streamHorizontalSafeInsets(left: CGFloat, right: CGFloat) -> (left: CGFloat, right: CGFloat) {
+		if isHingeClosed {
+			let cutout = max(left, right)
+			let open = min(left, right)
+			let soft = open + (cutout - open) * 0.35
+			return left >= right ? (left, soft) : (soft, right)
+		}
+		let side = max(left, right)
+		return (side, side)
+	}
+
 	/// Textual hinge state for the Window diagnostics line (`closed` / `partiallyOpen` / `fullyOpen` / `unknown`).
 	@MainActor
 	static func windowLogHingeState() -> String {

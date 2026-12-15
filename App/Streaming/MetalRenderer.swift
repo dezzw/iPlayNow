@@ -1031,12 +1031,12 @@ final class StreamMetalView: UIView {
 		)
 	}
 
-	/// Horizontal: max(left, right) so a one-sided cutout (outer) or Duo's vertical bar
-	/// (inner) keeps left/right clusters optically mirrored. Vertical: real top/bottom.
+	/// Horizontal: `DeviceLayout.streamHorizontalSafeInsets` (inner full mirror / outer soft
+	/// mirror). Vertical: real top/bottom.
 	private func controlLayoutArea() -> CGRect {
 		let insets = safeAreaInsets
-		let side = max(insets.left, insets.right)
-		return bounds.inset(by: UIEdgeInsets(top: insets.top, left: side, bottom: insets.bottom, right: side))
+		let sides = DeviceLayout.streamHorizontalSafeInsets(left: insets.left, right: insets.right)
+		return bounds.inset(by: UIEdgeInsets(top: insets.top, left: sides.left, bottom: insets.bottom, right: sides.right))
 	}
 
 	private func bottomSystemButtonY(in safeArea: CGRect) -> CGFloat {

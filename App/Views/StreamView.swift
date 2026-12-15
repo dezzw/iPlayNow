@@ -681,9 +681,8 @@ struct StreamView: View {
 
 	// MARK: - Overlays
 
-	/// Centers overlay content on the full window. Horizontal padding uses
-	/// max(leading, trailing) so a one-sided cutout or Duo's vertical bar stays
-	/// mirrored; vertical padding keeps the real top/bottom insets.
+	/// Centers overlay content on the full window. Horizontal padding follows
+	/// `DeviceLayout.streamHorizontalSafeInsets`; vertical keeps real top/bottom.
 	private struct StreamWindowCenteredContent<Content: View>: View {
 		var content: Content
 
@@ -694,13 +693,13 @@ struct StreamView: View {
 		var body: some View {
 			GeometryReader { geo in
 				let insets = geo.safeAreaInsets
-				let side = max(insets.leading, insets.trailing)
+				let sides = DeviceLayout.streamHorizontalSafeInsets(left: insets.leading, right: insets.trailing)
 				content
 					.frame(maxWidth: .infinity, maxHeight: .infinity)
 					.padding(.top, insets.top)
 					.padding(.bottom, insets.bottom)
-					.padding(.leading, side)
-					.padding(.trailing, side)
+					.padding(.leading, sides.left)
+					.padding(.trailing, sides.right)
 			}
 			.frame(maxWidth: .infinity, maxHeight: .infinity)
 		}

@@ -293,6 +293,8 @@ struct StreamView: View {
 				.padding(.top, 8)
 			}
 			.padding(24)
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.ignoresSafeArea()
 		}
 	}
 
@@ -800,6 +802,8 @@ struct StreamView: View {
 		VStack(spacing: 12, content: content)
 			.padding(24)
 			.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.ignoresSafeArea()
 	}
 
 	private var rotateOverlay: some View {
@@ -811,6 +815,8 @@ struct StreamView: View {
 				Text("Turn to landscape to play.").foregroundStyle(.secondary)
 				Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
 			}
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.ignoresSafeArea()
 		}
 	}
 
@@ -829,6 +835,8 @@ struct StreamView: View {
 					Button("Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
 				}
 			}
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.ignoresSafeArea()
 		}
 	}
 

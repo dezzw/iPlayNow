@@ -170,8 +170,9 @@ enum DeviceLayout {
 	@MainActor
 	static func noteWindowSize(_ size: CGSize, scene: UIWindowScene? = nil) {
 		let scene = scene ?? currentScene()
+		let insets = scene?.keyWindow?.safeAreaInsets ?? .zero
 		log.notice(
-			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, scale \(displayScale(in: scene), privacy: .public), foldable \(isFoldable, privacy: .public), folded \(isFolded(size), privacy: .public)"
+			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, scale \(displayScale(in: scene), privacy: .public), foldable \(isFoldable, privacy: .public), folded \(isFolded(size), privacy: .public), safeArea top \(Int(insets.top), privacy: .public) left \(Int(insets.left), privacy: .public) bottom \(Int(insets.bottom), privacy: .public) right \(Int(insets.right), privacy: .public)"
 		)
 	}
 

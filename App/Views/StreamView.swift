@@ -706,7 +706,7 @@ struct StreamView: View {
 						.padding(contentPadding)
 						.frame(maxWidth: .infinity, minHeight: availableHeight, alignment: .center)
 				}
-				.frame(width: geo.size.width, height: geo.size.height)
+				.frame(width: availableWidth, height: availableHeight)
 				.padding(.top, insets.top)
 				.padding(.bottom, insets.bottom)
 				.padding(.horizontal, side)
@@ -829,7 +829,7 @@ struct StreamView: View {
 			VStack(spacing: 12, content: content)
 				.padding(24)
 				.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-				.frame(maxWidth: min(420, maxContentWidth))
+				.frame(maxWidth: maxContentWidth)
 		}
 	}
 

@@ -234,7 +234,7 @@ enum DeviceLayout {
 		if let window = layoutLoggingWindow(scene: scene) {
 			let insets = window.safeAreaInsets
 			safeAreaFragment =
-				"safeArea top \(Int(insets.top), privacy: .public) left \(Int(insets.left), privacy: .public) bottom \(Int(insets.bottom), privacy: .public) right \(Int(insets.right), privacy: .public)"
+				"safeArea top \(Int(insets.top)) left \(Int(insets.left)) bottom \(Int(insets.bottom)) right \(Int(insets.right))"
 		} else {
 			safeAreaFragment = "safeArea n/a"
 		}

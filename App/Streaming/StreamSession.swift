@@ -382,6 +382,11 @@ final class StreamSession {
 			frameCapture: false, smoothing: false, screenHz: screenHz)
 	}
 
+	/// Refresh frame-generation screen rate after the stream moves between displays.
+	func noteDisplayScreenChanged() {
+		configureRenderer()
+	}
+
 	/// Plain words for why frame generation isn't running
 	private func frameGenOffReason(gameFPS: Double) -> String {
 		guard gameFPS > 0 else { return "measuring" }

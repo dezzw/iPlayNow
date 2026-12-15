@@ -943,6 +943,7 @@ final class StreamMetalView: UIView {
 	override func didMoveToWindow() {
 		super.didMoveToWindow()
 		if window == nil { resetTouches() }
+		displayLinkScreen = window?.screen
 		updateDisplayLink()
 	}
 
@@ -978,22 +979,40 @@ final class StreamMetalView: UIView {
 		// Native scale: render at the panel's real resolution, not the UIKit point scale
 		let scale = window?.screen.nativeScale ?? UIScreen.main.nativeScale
 		contentScaleFactor = scale
+		let content = layoutContentSize()
 		CATransaction.begin()
 		CATransaction.setDisableActions(true)
 		metalLayer.frame = bounds
 		metalLayer.contentsScale = scale
-		let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+		let size = CGSize(width: (content.width * scale).rounded(), height: (content.height * scale).rounded())
 		renderer.setDrawableSize(size)
 		CATransaction.commit()
-		let area = bounds.inset(by: safeAreaInsets)
-		let buttonY = bottomSystemButtonY(in: area)
-		if controls.frame != bounds || controlsArea != area || systemButtonY != buttonY {
+		let picture = pictureRect
+		let buttonY = bottomSystemButtonY(in: picture)
+		if controls.frame != bounds || controlsArea != picture || systemButtonY != buttonY {
 			resetTouches()
-			controlsArea = area
+			controlsArea = picture
 			systemButtonY = buttonY
 			controls.frame = bounds
-			controls.setLayout(in: area, systemButtonY: buttonY)
+			controls.setLayout(in: picture, systemButtonY: buttonY)
 		}
+	}
+
+	private func streamInterfaceOrientationIsLandscape() -> Bool {
+		guard let scene = window?.windowScene else { return false }
+		if #available(iOS 26.0, *) {
+			return scene.effectiveGeometry.interfaceOrientation.isLandscape
+		}
+		return scene.interfaceOrientation.isLandscape
+	}
+
+	/// Landscape interface can still report portrait-sized bounds on a foldable outer screen.
+	private func layoutContentSize() -> CGSize {
+		let size = bounds.size
+		guard size.width > 0, size.height > 0, streamInterfaceOrientationIsLandscape(), size.height > size.width else {
+			return size
+		}
+		return CGSize(width: size.height, height: size.width)
 	}
 
 	private func bottomSystemButtonY(in safeArea: CGRect) -> CGFloat {
@@ -1045,10 +1064,11 @@ final class StreamMetalView: UIView {
 
 	/// Where the renderer draws the picture: centred, fitted or filling
 	private var pictureRect: CGRect {
+		let layout = layoutContentSize()
 		let aspect = videoAspect > 0 ? videoAspect : 16.0 / 9.0
-		var width = bounds.width, height = bounds.width / aspect
-		if fillsView ? height < bounds.height : height > bounds.height {
-			height = bounds.height
+		var width = layout.width, height = layout.width / aspect
+		if fillsView ? height < layout.height : height > layout.height {
+			height = layout.height
 			width = height * aspect
 		}
 		return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)

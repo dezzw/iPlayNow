@@ -87,7 +87,10 @@ struct StreamView: View {
 
 	var body: some View {
 		GeometryReader { geo in
+			let layout = orientedStreamSize(geo.size)
 			content
+				.frame(width: layout.width, height: layout.height)
+				.frame(maxWidth: .infinity, maxHeight: .infinity)
 				.onAppear { updateFolded(geo.size) }
 				.onChange(of: geo.size) { _, size in updateFolded(size) }
 		}
@@ -390,6 +393,14 @@ struct StreamView: View {
 			?? DeviceLayout.currentScene()
 	}
 
+	private func orientedStreamSize(_ size: CGSize) -> CGSize {
+		guard size.width > 0, size.height > 0,
+			let orientation = interfaceOrientation, orientation.isLandscape,
+			size.height > size.width
+		else { return size }
+		return CGSize(width: size.height, height: size.width)
+	}
+
 	private func portraitBlocksPlay(size: CGSize, hingeClosed: Bool) -> Bool {
 		guard !DeviceLayout.isPad else { return false }
 		if hingeClosed, !pauseWhenFolded {
@@ -422,7 +433,16 @@ struct StreamView: View {
 		if let orientation = interfaceOrientation {
 			session?.input.interfaceOrientation = orientation
 		}
+		if let screen = streamWindowScene()?.screen {
+			let id = ObjectIdentifier(screen)
+			if streamDisplayScreenID != id {
+				streamDisplayScreenID = id
+				session?.noteDisplayScreenChanged()
+			}
+		}
 	}
+
+	@State private var streamDisplayScreenID: ObjectIdentifier?
 
 	// MARK: - Hot corners
 

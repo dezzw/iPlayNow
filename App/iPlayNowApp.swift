@@ -86,6 +86,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		streamOrientationLockHost = host
 	}
 
+	/// The stream modal's window scene while streaming; otherwise the foreground scene.
+	@MainActor
+	static func orientationWindowScene() -> UIWindowScene? {
+		if streaming, let scene = streamOrientationLockHost?.lockHost.view.window?.windowScene {
+			return scene
+		}
+		return DeviceLayout.currentScene()
+	}
+
 	func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
 		UIDevice.current.beginGeneratingDeviceOrientationNotifications()
 		NotificationCenter.default.addObserver(
@@ -108,7 +117,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 	private static func updateLock() {
 		guard #available(iOS 26.0, *),
-			let scene = DeviceLayout.currentScene()
+			let scene = orientationWindowScene()
 		else { return }
 		let current = scene.effectiveGeometry.interfaceOrientation
 		let innerScreen = DeviceLayout.isInnerScreen(in: scene)
@@ -137,7 +146,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	private static func notifyOrientationLockHosts() {
 		streamOrientationLockHost?.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
 		streamOrientationLockHost?.lockHost.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
-		var controller = DeviceLayout.currentScene()?.keyWindow?.rootViewController
+		var controller: UIViewController? = streamOrientationLockHost
+			?? DeviceLayout.currentScene()?.keyWindow?.rootViewController
 		while let current = controller {
 			current.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
 			controller = current.presentedViewController

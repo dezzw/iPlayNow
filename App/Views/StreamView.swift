@@ -18,6 +18,8 @@ struct StreamView: View {
 	/// Phone stream is portrait: pause and ask iOS for landscape (no instructional overlay).
 	/// Once landscape, AppDelegate locks orientation there.
 	@State private var portrait = false
+	/// Auto-rotate gave up; show a short fallback instead of an endless spinner.
+	@State private var landscapeRetriesExhausted = false
 	@State private var windowSize: CGSize = .zero
 	@State private var hasController = ControllerInput.hasSupportedController
 	@State private var autoShowsControls = !ControllerInput.hasSupportedController
@@ -367,6 +369,8 @@ struct StreamView: View {
 			}
 		}
 		session = nil
+		OuterDisplayOrientation.reset()
+		landscapeRetriesExhausted = false
 		AppDelegate.setStreaming(false)
 	}
 
@@ -429,6 +433,10 @@ struct StreamView: View {
 			needsLandscape: portrait,
 			menuOpen: showMenu
 		)
+		let exhausted = OuterDisplayOrientation.didExhaustRetries
+		if landscapeRetriesExhausted != exhausted {
+			landscapeRetriesExhausted = exhausted
+		}
 		guard session != nil else {
 			if canPlay && !needsController && streamSceneActive { startSession() }
 			return
@@ -836,7 +844,15 @@ struct StreamView: View {
 			Color.black.opacity(0.85).ignoresSafeArea()
 			StreamWindowCenteredContent {
 				VStack(spacing: 12) {
-					ProgressView().controlSize(.large)
+					if landscapeRetriesExhausted {
+						Image(systemName: "rotate.right").font(.largeTitle)
+						Text("Couldn't switch to landscape").font(.title2.bold())
+						Text("Rotate your phone to continue, or quit.")
+							.foregroundStyle(.secondary)
+							.multilineTextAlignment(.center)
+					} else {
+						ProgressView().controlSize(.large)
+					}
 					Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered)
 				}
 			}

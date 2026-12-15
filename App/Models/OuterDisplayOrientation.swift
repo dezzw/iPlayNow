@@ -5,15 +5,37 @@ import UIKit
 enum OuterDisplayOrientation {
 	@MainActor private static var inFlight = false
 	@MainActor private static var lastFailureAt: Date?
+	@MainActor private static var attemptCount = 0
+	@MainActor private static var hingeWasClosed = false
 	@MainActor private static var retryTask: Task<Void, Never>?
 	@MainActor private static var watchdogTask: Task<Void, Never>?
-	private static let retryDelay: TimeInterval = 0.75
-	private static let inFlightTimeout: TimeInterval = 1.5
 
+	private static let maxAttempts = 4
+	private static let retryDelay: TimeInterval = 1.0
+	private static let inFlightTimeout: TimeInterval = 2.5
+
+	/// Auto-rotate gave up; show a short fallback instead of spinning forever.
+	@MainActor private(set) static var didExhaustRetries = false
+
+	/// Cancel timers and clear attempt state (stream stop / disappear).
 	@MainActor
-	static func noteHingeOrGeometryChanged() {
-		// Allow a fresh attempt after fold / unfold / size changes.
+	static func reset() {
+		inFlight = false
 		lastFailureAt = nil
+		attemptCount = 0
+		didExhaustRetries = false
+		cancelScheduledWork()
+	}
+
+	/// Only reset backoff when the hinge actually enters or leaves `.closed`.
+	@MainActor
+	static func noteHingeState() {
+		let closed = DeviceLayout.isHingeClosed
+		guard closed != hingeWasClosed else { return }
+		hingeWasClosed = closed
+		lastFailureAt = nil
+		attemptCount = 0
+		didExhaustRetries = false
 	}
 
 	@MainActor
@@ -22,7 +44,9 @@ enum OuterDisplayOrientation {
 		if isLandscape(scene) {
 			inFlight = false
 			lastFailureAt = nil
-			cancelRetry()
+			attemptCount = 0
+			didExhaustRetries = false
+			cancelScheduledWork()
 		}
 	}
 
@@ -42,21 +66,30 @@ enum OuterDisplayOrientation {
 		needsLandscape: Bool,
 		menuOpen: Bool
 	) {
-		guard needsLandscape, !menuOpen else {
-			if !needsLandscape {
-				inFlight = false
-				lastFailureAt = nil
-				cancelRetry()
-			}
+		if !needsLandscape {
+			inFlight = false
+			lastFailureAt = nil
+			attemptCount = 0
+			didExhaustRetries = false
+			cancelScheduledWork()
 			return
 		}
+		if menuOpen {
+			// Pause the retry machine while the sheet is up; resume on dismiss via update().
+			inFlight = false
+			cancelScheduledWork()
+			return
+		}
+		guard !didExhaustRetries else { return }
 		guard let scene else { return }
 		guard #available(iOS 16.0, *) else { return }
 
 		if isLandscape(scene) {
 			inFlight = false
 			lastFailureAt = nil
-			cancelRetry()
+			attemptCount = 0
+			didExhaustRetries = false
+			cancelScheduledWork()
 			return
 		}
 		guard !inFlight else { return }
@@ -64,9 +97,19 @@ enum OuterDisplayOrientation {
 			scheduleRetry()
 			return
 		}
+		if attemptCount >= maxAttempts {
+			didExhaustRetries = true
+			cancelScheduledWork()
+			log.notice("requestGeometryUpdate landscape exhausted after \(maxAttempts, privacy: .public) attempts")
+			NotificationCenter.default.post(name: .deviceFoldStateDidChange, object: nil)
+			return
+		}
 
+		attemptCount += 1
 		inFlight = true
-		log.notice("requestGeometryUpdate landscape attempt")
+		log.notice(
+			"requestGeometryUpdate landscape attempt \(attemptCount, privacy: .public)/\(maxAttempts, privacy: .public)"
+		)
 		scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { error in
 			DispatchQueue.main.async {
 				inFlight = false
@@ -75,7 +118,14 @@ enum OuterDisplayOrientation {
 					"requestGeometryUpdate landscape error domain \(ns.domain, privacy: .public) code \(ns.code, privacy: .public)"
 				)
 				lastFailureAt = Date()
-				scheduleRetry()
+				if attemptCount >= maxAttempts {
+					didExhaustRetries = true
+					cancelScheduledWork()
+					log.notice("requestGeometryUpdate landscape exhausted after \(maxAttempts, privacy: .public) attempts")
+					NotificationCenter.default.post(name: .deviceFoldStateDidChange, object: nil)
+				} else {
+					scheduleRetry()
+				}
 			}
 		}
 		// Success path has no completion; if orientation never becomes landscape, clear and retry.
@@ -91,7 +141,7 @@ enum OuterDisplayOrientation {
 	}
 
 	@MainActor
-	private static func cancelRetry() {
+	private static func cancelScheduledWork() {
 		retryTask?.cancel()
 		retryTask = nil
 		watchdogTask?.cancel()
@@ -120,7 +170,13 @@ enum OuterDisplayOrientation {
 			inFlight = false
 			lastFailureAt = Date()
 			log.notice("requestGeometryUpdate landscape watchdog timeout")
-			scheduleRetry()
+			if attemptCount >= maxAttempts {
+				didExhaustRetries = true
+				cancelScheduledWork()
+				NotificationCenter.default.post(name: .deviceFoldStateDidChange, object: nil)
+			} else {
+				scheduleRetry()
+			}
 		}
 	}
 }

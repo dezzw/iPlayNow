@@ -1052,7 +1052,14 @@ final class StreamMetalView: UIView {
 	private func bottomSystemButtonY(in safeArea: CGRect) -> CGFloat {
 		let halfHeight = VirtualControlsOverlay.systemButtonHeight / 2
 		if let aspect = videoAspectForLetterbox, aspect > 0 {
-			let videoBottom = bounds.midY + bounds.width / aspect / 2
+			// Match pictureRect fitting so View/Menu sit in the same letterbox band
+			// even when layoutContentSize is swapped on the outer cover.
+			let layout = layoutContentSize()
+			var height = layout.width / aspect
+			if height > layout.height {
+				height = layout.height
+			}
+			let videoBottom = bounds.midY + height / 2
 			let firstCentreInBar = videoBottom + halfHeight + 4
 			// The stream hides the system overlays. Let these two buttons extend below
 			// the safe area if needed, but leave a gap at the bottom gesture edge.

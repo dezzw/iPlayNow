@@ -192,7 +192,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	}
 
 	static func hingeOrGeometryChanged() {
-		OuterDisplayOrientation.noteHingeOrGeometryChanged()
+		OuterDisplayOrientation.noteHingeState()
 		updateLock()
 		NotificationCenter.default.post(name: .deviceFoldStateDidChange, object: nil)
 	}
@@ -202,8 +202,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		previousGeometry: UIWindowScene.Geometry
 	) {
 		guard #available(iOS 26.0, *) else { return }
-		guard let size = scene.keyWindow?.bounds.size, size.width > 0, size.height > 0 else { return }
-		DeviceLayout.noteWindowSize(size, scene: scene)
+		// Orientation can change without a size change (outer cover). Don't require keyWindow.
+		let window = scene.keyWindow ?? scene.windows.first
+		if let size = window?.bounds.size, size.width > 0, size.height > 0 {
+			DeviceLayout.noteWindowSize(size, scene: scene)
+		}
 		OuterDisplayOrientation.noteStreamGeometry(scene: scene)
 		hingeOrGeometryChanged()
 		let orientationChanged = previousGeometry.interfaceOrientation != scene.effectiveGeometry.interfaceOrientation

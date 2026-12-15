@@ -109,11 +109,9 @@ struct StreamView: View {
 			refreshControllerPresence()
 		}
 		.onDisappear(perform: stop)
-		.onReceive(NotificationCenter.default.publisher(for: .sceneInterfaceOrientationDidChange)) { notification in
-			// Landscape ↔ landscape keeps the same window size; geometry carries the new orientation.
-			if let scene = notification.object as? UIWindowScene {
-				StreamLandscapeRequest.noteStreamGeometry(scene: scene)
-			}
+		.onReceive(NotificationCenter.default.publisher(for: .sceneInterfaceOrientationDidChange)) { _ in
+			// Pre-26 bridge (and any non-geometry poster). iOS 26+ geometry already
+			// refreshes StreamView via deviceFoldStateDidChange.
 			update()
 		}
 		.onReceive(NotificationCenter.default.publisher(for: .deviceFoldStateDidChange)) { _ in
@@ -337,11 +335,7 @@ struct StreamView: View {
 
 	/// Used to map controller motion to the screen
 	private var interfaceOrientation: UIInterfaceOrientation? {
-		guard let scene = streamWindowScene() else { return nil }
-		if #available(iOS 26.0, *) {
-			return scene.effectiveGeometry.interfaceOrientation
-		}
-		return scene.interfaceOrientation
+		DeviceLayout.interfaceOrientation(in: AppDelegate.orientationWindowScene())
 	}
 
 	private func startSession() {
@@ -381,11 +375,6 @@ struct StreamView: View {
 		update()
 	}
 
-	private func streamWindowScene() -> UIWindowScene? {
-		AppDelegate.streamOrientationLockHost?.lockHost.viewIfLoaded?.window?.windowScene
-			?? DeviceLayout.currentScene()
-	}
-
 	private func orientedStreamSize(_ size: CGSize) -> CGSize {
 		DeviceLayout.layoutSizeMatchingOrientation(
 			size,
@@ -406,12 +395,13 @@ struct StreamView: View {
 	private func update() {
 		let size = windowSize
 		guard size.width > 0, size.height > 0 else { return }
-		let hingeClosed = DeviceLayout.isFolded(size)
+		let hingeClosed = DeviceLayout.isHingeClosed
 		folded = hingeClosed && pauseWhenFolded
 		portrait = portraitBlocksPlay(size: size, hingeClosed: hingeClosed)
 		let canPlay = !folded && !portrait
+		let scene = AppDelegate.orientationWindowScene()
 		StreamLandscapeRequest.maybeRequestLandscape(
-			scene: streamWindowScene(),
+			scene: scene,
 			needsLandscape: portrait,
 			menuOpen: showMenu
 		)
@@ -427,7 +417,7 @@ struct StreamView: View {
 		if let orientation = interfaceOrientation {
 			session?.input.interfaceOrientation = orientation
 		}
-		if let screen = streamWindowScene()?.screen {
+		if let screen = scene?.screen {
 			let id = ObjectIdentifier(screen)
 			if streamDisplayScreenID != id {
 				streamDisplayScreenID = id

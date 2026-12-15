@@ -1002,18 +1002,10 @@ final class StreamMetalView: UIView {
 		}
 	}
 
-	private func streamInterfaceOrientationIsLandscape() -> Bool {
-		guard let scene = window?.windowScene else { return false }
-		if #available(iOS 26.0, *) {
-			return scene.effectiveGeometry.interfaceOrientation.isLandscape
-		}
-		return scene.interfaceOrientation.isLandscape
-	}
-
 	private func layoutContentSize() -> CGSize {
 		DeviceLayout.layoutSizeMatchingOrientation(
 			bounds.size,
-			landscape: streamInterfaceOrientationIsLandscape()
+			landscape: DeviceLayout.isLandscape(in: window?.windowScene)
 		)
 	}
 
@@ -1031,8 +1023,7 @@ final class StreamMetalView: UIView {
 		)
 	}
 
-	/// Horizontal: `DeviceLayout.streamHorizontalSafeInsets` (inner full mirror / outer soft
-	/// mirror). Vertical: real top/bottom.
+	/// Horizontal insets from `DeviceLayout.streamHorizontalSafeInsets`; vertical uses real top/bottom.
 	private func controlLayoutArea() -> CGRect {
 		let insets = safeAreaInsets
 		let sides = DeviceLayout.streamHorizontalSafeInsets(left: insets.left, right: insets.right)
@@ -1042,8 +1033,7 @@ final class StreamMetalView: UIView {
 	private func bottomSystemButtonY(in safeArea: CGRect) -> CGFloat {
 		let halfHeight = VirtualControlsOverlay.systemButtonHeight / 2
 		if let aspect = videoAspectForLetterbox, aspect > 0 {
-			// Match pictureRect fitting so View/Menu sit in the same letterbox band
-			// even when layoutContentSize is swapped on the outer cover.
+			// Match pictureRect so View/Menu sit in the letterbox under the picture.
 			let layout = layoutContentSize()
 			var height = layout.width / aspect
 			if height > layout.height {
@@ -1051,12 +1041,10 @@ final class StreamMetalView: UIView {
 			}
 			let videoBottom = bounds.midY + height / 2
 			let firstCentreInBar = videoBottom + halfHeight + 4
-			// The stream hides the system overlays. Let these two buttons extend below
-			// the safe area if needed, but leave a gap at the bottom gesture edge.
+			// Stream hides system overlays; allow the bar below the safe area but keep a gesture gap.
 			let lastCentreInBar = bounds.maxY - halfHeight - 12
 			if firstCentreInBar <= lastCentreInBar {
-				// Centre in the full letterbox (video bottom → screen bottom), not the
-				// safe-area band — bottom inset alone was pulling View/Menu upward.
+				// Optical centre of the full letterbox (video bottom → screen bottom).
 				let preferredCentre = (videoBottom + bounds.maxY) / 2
 				return min(max(preferredCentre, firstCentreInBar), lastCentreInBar)
 			}

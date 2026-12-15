@@ -12,12 +12,14 @@ enum StreamLandscapeRequest {
 	@MainActor private static var hingeWasClosed = false
 	@MainActor private static var retryTask: Task<Void, Never>?
 	@MainActor private static var watchdogTask: Task<Void, Never>?
+	@MainActor private static var lastLoggedOrientationRaw: Int?
 
 	/// Auto-rotate gave up; UI shows a short fallback instead of spinning forever.
 	@MainActor private(set) static var didExhaustRetries = false
 
 	@MainActor
 	static func reset() {
+		lastLoggedOrientationRaw = nil
 		clearState(exhausted: false)
 	}
 
@@ -27,18 +29,21 @@ enum StreamLandscapeRequest {
 		let closed = DeviceLayout.isHingeClosed
 		guard closed != hingeWasClosed else { return }
 		hingeWasClosed = closed
+		lastLoggedOrientationRaw = nil
 		clearState(exhausted: false)
 	}
 
 	@MainActor
 	static func noteStreamGeometry(scene: UIWindowScene) {
-		if #available(iOS 26.0, *) {
-			let orientation = scene.effectiveGeometry.interfaceOrientation
+		if let orientation = DeviceLayout.interfaceOrientation(in: scene),
+			lastLoggedOrientationRaw != orientation.rawValue
+		{
+			lastLoggedOrientationRaw = orientation.rawValue
 			log.notice(
 				"Interface orientation geometry \(orientation.rawValue, privacy: .public)"
 			)
 		}
-		if isLandscape(scene) {
+		if DeviceLayout.isLandscape(in: scene) {
 			clearState(exhausted: false)
 		}
 	}
@@ -62,7 +67,7 @@ enum StreamLandscapeRequest {
 		guard !didExhaustRetries, !inFlight, !awaitingRetry else { return }
 		guard let scene else { return }
 		guard #available(iOS 16.0, *) else { return }
-		if isLandscape(scene) {
+		if DeviceLayout.isLandscape(in: scene) {
 			clearState(exhausted: false)
 			return
 		}
@@ -143,13 +148,5 @@ enum StreamLandscapeRequest {
 		retryTask = nil
 		watchdogTask?.cancel()
 		watchdogTask = nil
-	}
-
-	@MainActor
-	private static func isLandscape(_ scene: UIWindowScene) -> Bool {
-		if #available(iOS 26.0, *) {
-			return scene.effectiveGeometry.interfaceOrientation.isLandscape
-		}
-		return scene.interfaceOrientation.isLandscape
 	}
 }

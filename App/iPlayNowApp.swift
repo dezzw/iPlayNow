@@ -86,10 +86,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		streamOrientationLockHost = host
 	}
 
-	/// The stream modal's window scene while streaming; otherwise the foreground scene.
+	/// The stream modal's window scene when the host is up; otherwise the foreground scene.
 	@MainActor
 	static func orientationWindowScene() -> UIWindowScene? {
-		if streaming, let scene = streamOrientationLockHost?.lockHost.viewIfLoaded?.window?.windowScene {
+		if let scene = streamOrientationLockHost?.lockHost.viewIfLoaded?.window?.windowScene {
 			return scene
 		}
 		return DeviceLayout.currentScene()
@@ -208,11 +208,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 			DeviceLayout.noteWindowSize(size, scene: scene)
 		}
 		StreamLandscapeRequest.noteStreamGeometry(scene: scene)
+		// StreamView already refreshes via deviceFoldStateDidChange. Pre-26 uses
+		// StreamSceneOrientationBridge → sceneInterfaceOrientationDidChange.
 		hingeOrGeometryChanged()
-		let orientationChanged = previousGeometry.interfaceOrientation != scene.effectiveGeometry.interfaceOrientation
-		if orientationChanged {
-			NotificationCenter.default.post(name: .sceneInterfaceOrientationDidChange, object: scene)
-		}
 	}
 }
 

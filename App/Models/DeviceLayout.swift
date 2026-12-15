@@ -24,6 +24,8 @@ enum DeviceLayout {
 	@MainActor private static var hingeFoldState: HingeFoldState = .unknown
 	@MainActor private static var lastReportedWindowSize: CGSize = .zero
 	@MainActor private static var lastWindowLogHingeState: String?
+	/// Dedupes identical Window diagnostic lines across GeometryReader / geometry callbacks.
+	@MainActor private static var lastWindowLogSignature: String?
 	/// Per-source hinge payloads (values are `DeviceHingeContext` on iOS 27.1+).
 	@MainActor private static var hingeContexts: [HingeSource: Any] = [:]
 	/// Active stream presentation; stream hinge updates must match this id.
@@ -176,10 +178,19 @@ enum DeviceLayout {
 		return false
 	}
 
+	/// Interface orientation for the stream / foreground scene (iOS 26+ uses effective geometry).
 	@MainActor
-	static func isFolded(_ size: CGSize) -> Bool {
-		_ = size
-		return isHingeClosed
+	static func interfaceOrientation(in scene: UIWindowScene? = nil) -> UIInterfaceOrientation? {
+		guard let scene = scene ?? AppDelegate.orientationWindowScene() ?? currentScene() else { return nil }
+		if #available(iOS 26.0, *) {
+			return scene.effectiveGeometry.interfaceOrientation
+		}
+		return scene.interfaceOrientation
+	}
+
+	@MainActor
+	static func isLandscape(in scene: UIWindowScene? = nil) -> Bool {
+		interfaceOrientation(in: scene)?.isLandscape == true
 	}
 
 	/// Cover display can report portrait bounds while interface orientation is already landscape.
@@ -259,8 +270,13 @@ enum DeviceLayout {
 		} else {
 			safeAreaFragment = "safeArea n/a"
 		}
+		let scale = displayScale(in: scene)
+		let signature =
+			"\(Int(size.width))x\(Int(size.height))|\(hinge)|\(scale)|\(isFoldable)|\(isHingeClosed)|\(safeAreaFragment)"
+		guard signature != lastWindowLogSignature else { return }
+		lastWindowLogSignature = signature
 		log.notice(
-			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, hinge \(hinge, privacy: .public), scale \(displayScale(in: scene), privacy: .public), foldable \(isFoldable, privacy: .public), folded \(isFolded(size), privacy: .public), \(safeAreaFragment, privacy: .public)"
+			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, hinge \(hinge, privacy: .public), scale \(scale, privacy: .public), foldable \(isFoldable, privacy: .public), folded \(isHingeClosed, privacy: .public), \(safeAreaFragment, privacy: .public)"
 		)
 	}
 

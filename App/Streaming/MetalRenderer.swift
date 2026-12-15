@@ -990,14 +990,14 @@ final class StreamMetalView: UIView {
 		let size = CGSize(width: (content.width * scale).rounded(), height: (content.height * scale).rounded())
 		renderer.setDrawableSize(size)
 		CATransaction.commit()
-		let picture = pictureRect
-		let buttonY = bottomSystemButtonY(in: picture)
-		if controls.frame != bounds || controlsArea != picture || systemButtonY != buttonY {
+		let area = bounds.inset(by: safeAreaInsets)
+		let buttonY = bottomSystemButtonY(in: area)
+		if controls.frame != bounds || controlsArea != area || systemButtonY != buttonY {
 			resetTouches()
-			controlsArea = picture
+			controlsArea = area
 			systemButtonY = buttonY
 			controls.frame = bounds
-			controls.setLayout(in: picture, systemButtonY: buttonY)
+			controls.setLayout(in: area, systemButtonY: buttonY)
 		}
 	}
 

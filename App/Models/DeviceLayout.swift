@@ -182,6 +182,13 @@ enum DeviceLayout {
 		return isHingeClosed
 	}
 
+	/// Cover display can report portrait bounds while interface orientation is already landscape.
+	@MainActor
+	static func layoutSizeMatchingOrientation(_ size: CGSize, landscape: Bool) -> CGSize {
+		guard isHingeClosed, landscape, size.width > 0, size.height > size.width else { return size }
+		return CGSize(width: size.height, height: size.width)
+	}
+
 	/// Textual hinge state for the Window diagnostics line (`closed` / `partiallyOpen` / `fullyOpen` / `unknown`).
 	@MainActor
 	static func windowLogHingeState() -> String {

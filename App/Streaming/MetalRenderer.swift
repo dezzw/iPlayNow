@@ -985,24 +985,13 @@ final class StreamMetalView: UIView {
 		let content = layoutContentSize()
 		CATransaction.begin()
 		CATransaction.setDisableActions(true)
-		// Keep layer frame aspect matched to drawable size to avoid stretching when
-		// landscape orientation still reports portrait-sized bounds (outer cover).
+		// Match layer frame to drawable aspect when cover bounds are still portrait-sized.
 		metalLayer.frame = layerFrame(for: content)
 		metalLayer.contentsScale = scale
 		let size = CGSize(width: (content.width * scale).rounded(), height: (content.height * scale).rounded())
 		renderer.setDrawableSize(size)
 		CATransaction.commit()
-		// Inner screen: max(left, right) keeps D-pad / face buttons clear of Duo's
-		// asymmetric vertical bar on both sides. Outer cover has no bar — use the
-		// real insets so controls can sit near the edges like on the inner panel.
-		let insets = safeAreaInsets
-		let area: CGRect
-		if DeviceLayout.isHingeClosed {
-			area = bounds.inset(by: insets)
-		} else {
-			let side = max(insets.left, insets.right)
-			area = bounds.inset(by: UIEdgeInsets(top: insets.top, left: side, bottom: insets.bottom, right: side))
-		}
+		let area = controlLayoutArea()
 		let buttonY = bottomSystemButtonY(in: area)
 		if controls.frame != bounds || controlsArea != area || systemButtonY != buttonY {
 			resetTouches()
@@ -1021,18 +1010,11 @@ final class StreamMetalView: UIView {
 		return scene.interfaceOrientation.isLandscape
 	}
 
-	/// Landscape interface can still report portrait-sized bounds on a foldable outer screen.
-	/// Only while the hinge is closed (cover display); never invent sizes on the inner screen.
 	private func layoutContentSize() -> CGSize {
-		let size = bounds.size
-		guard size.width > 0, size.height > 0,
-			DeviceLayout.isHingeClosed,
-			streamInterfaceOrientationIsLandscape(),
-			size.height > size.width
-		else {
-			return size
-		}
-		return CGSize(width: size.height, height: size.width)
+		DeviceLayout.layoutSizeMatchingOrientation(
+			bounds.size,
+			landscape: streamInterfaceOrientationIsLandscape()
+		)
 	}
 
 	private func layerFrame(for content: CGSize) -> CGRect {
@@ -1047,6 +1029,16 @@ final class StreamMetalView: UIView {
 			width: content.width,
 			height: content.height
 		)
+	}
+
+	/// Inner: max(left, right) for Duo's vertical bar. Outer: real insets.
+	private func controlLayoutArea() -> CGRect {
+		let insets = safeAreaInsets
+		if DeviceLayout.isHingeClosed {
+			return bounds.inset(by: insets)
+		}
+		let side = max(insets.left, insets.right)
+		return bounds.inset(by: UIEdgeInsets(top: insets.top, left: side, bottom: insets.bottom, right: side))
 	}
 
 	private func bottomSystemButtonY(in safeArea: CGRect) -> CGFloat {

@@ -112,8 +112,7 @@ struct StreamView: View {
 		.onReceive(NotificationCenter.default.publisher(for: .sceneInterfaceOrientationDidChange)) { notification in
 			// Landscape ↔ landscape keeps the same window size; geometry carries the new orientation.
 			if let scene = notification.object as? UIWindowScene {
-				OuterDisplayOrientation.logInterfaceOrientation(scene, context: "orientation")
-				OuterDisplayOrientation.noteStreamGeometry(scene: scene)
+				StreamLandscapeRequest.noteStreamGeometry(scene: scene)
 			}
 			update()
 		}
@@ -175,7 +174,6 @@ struct StreamView: View {
 			if !accepts { showKeyboard = false }
 		}
 		.onChange(of: showMenu) { _, open in
-			logStreamOrientationLockProbe(menuOpen: open)
 			session?.setInputHeld(open)
 			if !open {
 				menuNavigation.path.removeAll()
@@ -369,7 +367,7 @@ struct StreamView: View {
 			}
 		}
 		session = nil
-		OuterDisplayOrientation.reset()
+		StreamLandscapeRequest.reset()
 		landscapeRetriesExhausted = false
 		AppDelegate.setStreaming(false)
 	}
@@ -383,32 +381,16 @@ struct StreamView: View {
 		update()
 	}
 
-	private func logStreamOrientationLockProbe(menuOpen: Bool) {
-		let appLock = AppDelegate.lockOrientation
-		let hostPrefersLocked: String
-		if #available(iOS 26.0, *) {
-			let prefers = AppDelegate.streamOrientationLockHost?.lockHost.prefersInterfaceOrientationLocked
-			hostPrefersLocked = prefers.map { String($0) } ?? "no host"
-		} else {
-			hostPrefersLocked = "n/a"
-		}
-		log.notice(
-			"Stream orientation lock probe menu \(menuOpen ? "open" : "closed", privacy: .public), AppDelegate.lockOrientation \(appLock, privacy: .public), lock host prefersInterfaceOrientationLocked \(hostPrefersLocked, privacy: .public)"
-		)
-	}
-
 	private func streamWindowScene() -> UIWindowScene? {
 		AppDelegate.streamOrientationLockHost?.lockHost.viewIfLoaded?.window?.windowScene
 			?? DeviceLayout.currentScene()
 	}
 
 	private func orientedStreamSize(_ size: CGSize) -> CGSize {
-		guard size.width > 0, size.height > 0,
-			DeviceLayout.isHingeClosed,
-			let orientation = interfaceOrientation, orientation.isLandscape,
-			size.height > size.width
-		else { return size }
-		return CGSize(width: size.height, height: size.width)
+		DeviceLayout.layoutSizeMatchingOrientation(
+			size,
+			landscape: interfaceOrientation?.isLandscape == true
+		)
 	}
 
 	private func portraitBlocksPlay(size: CGSize, hingeClosed: Bool) -> Bool {
@@ -428,12 +410,12 @@ struct StreamView: View {
 		folded = hingeClosed && pauseWhenFolded
 		portrait = portraitBlocksPlay(size: size, hingeClosed: hingeClosed)
 		let canPlay = !folded && !portrait
-		OuterDisplayOrientation.maybeRequestLandscape(
+		StreamLandscapeRequest.maybeRequestLandscape(
 			scene: streamWindowScene(),
 			needsLandscape: portrait,
 			menuOpen: showMenu
 		)
-		let exhausted = OuterDisplayOrientation.didExhaustRetries
+		let exhausted = StreamLandscapeRequest.didExhaustRetries
 		if landscapeRetriesExhausted != exhausted {
 			landscapeRetriesExhausted = exhausted
 		}
@@ -699,8 +681,8 @@ struct StreamView: View {
 
 	// MARK: - Overlays
 
-	/// Centers overlay content on the full window while keeping interactive chrome clear of
-	/// Duo's asymmetric safe area (vertical bar / home indicator) via symmetric side insets.
+	/// Centers overlay content on the full window. Inner screen uses max(leading, trailing)
+	/// so Duo's vertical bar stays clear on both sides; outer cover uses real insets.
 	private struct StreamWindowCenteredContent<Content: View>: View {
 		var content: Content
 
@@ -711,12 +693,14 @@ struct StreamView: View {
 		var body: some View {
 			GeometryReader { geo in
 				let insets = geo.safeAreaInsets
-				let side = max(insets.leading, insets.trailing)
+				let leading = DeviceLayout.isHingeClosed ? insets.leading : max(insets.leading, insets.trailing)
+				let trailing = DeviceLayout.isHingeClosed ? insets.trailing : max(insets.leading, insets.trailing)
 				content
 					.frame(maxWidth: .infinity, maxHeight: .infinity)
 					.padding(.top, insets.top)
 					.padding(.bottom, insets.bottom)
-					.padding(.horizontal, side)
+					.padding(.leading, leading)
+					.padding(.trailing, trailing)
 			}
 			.frame(maxWidth: .infinity, maxHeight: .infinity)
 		}

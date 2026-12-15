@@ -22,6 +22,8 @@ enum DeviceLayout {
 	}
 
 	@MainActor private static var hingeFoldState: HingeFoldState = .unknown
+	@MainActor private static var lastReportedWindowSize: CGSize = .zero
+	@MainActor private static var lastWindowLogHingeState: String?
 	/// Per-source hinge payloads (values are `DeviceHingeContext` on iOS 27.1+).
 	@MainActor private static var hingeContexts: [HingeSource: Any] = [:]
 	/// Active stream presentation; stream hinge updates must match this id.
@@ -55,12 +57,19 @@ enum DeviceLayout {
 
 		let previousDerived = hingeFoldState
 		hingeFoldState = derivedFoldState()
-		guard hingeFoldState != previousDerived else { return }
-		let status = (storedHingeContext as? DeviceHingeContext)?.hinge.map { String(describing: $0.status) } ?? "none"
-		log.notice(
-			"Hinge fold state \(String(describing: hingeFoldState), privacy: .public) (status \(status, privacy: .public), source \(String(describing: source), privacy: .public))"
-		)
-		AppDelegate.hingeOrGeometryChanged()
+		let derivedChanged = hingeFoldState != previousDerived
+		let hingeLogState = windowLogHingeState()
+		let hingeLogChanged = hingeLogState != lastWindowLogHingeState
+		if derivedChanged {
+			let status = (storedHingeContext as? DeviceHingeContext)?.hinge.map { String(describing: $0.status) } ?? "none"
+			log.notice(
+				"Hinge fold state \(String(describing: hingeFoldState), privacy: .public) (status \(status, privacy: .public), source \(String(describing: source), privacy: .public))"
+			)
+			AppDelegate.hingeOrGeometryChanged()
+		}
+		if derivedChanged || hingeLogChanged {
+			emitWindowLogIfPossible()
+		}
 	}
 
 	@available(iOS 27.1, *)
@@ -87,8 +96,14 @@ enum DeviceLayout {
 		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
 		let previousDerived = hingeFoldState
 		hingeFoldState = derivedFoldState()
-		guard hingeFoldState != previousDerived else { return }
-		AppDelegate.hingeOrGeometryChanged()
+		let derivedChanged = hingeFoldState != previousDerived
+		let hingeLogChanged = windowLogHingeState() != lastWindowLogHingeState
+		if derivedChanged {
+			AppDelegate.hingeOrGeometryChanged()
+		}
+		if derivedChanged || hingeLogChanged {
+			emitWindowLogIfPossible()
+		}
 	}
 
 	@available(iOS 27.1, *)
@@ -167,12 +182,64 @@ enum DeviceLayout {
 		return isHingeClosed
 	}
 
+	/// Textual hinge state for the Window diagnostics line (`closed` / `partiallyOpen` / `fullyOpen` / `unknown`).
+	@MainActor
+	static func windowLogHingeState() -> String {
+		if #available(iOS 27.1, *) {
+			guard !hingeContexts.isEmpty else { return "unknown" }
+			guard let hinge = (storedHingeContext as? DeviceHingeContext)?.hinge else { return "unknown" }
+			switch hinge.status {
+			case .closed: return "closed"
+			case .fullyOpen: return "fullyOpen"
+			case .partiallyOpen: return "partiallyOpen"
+			default: return "unknown"
+			}
+		}
+		return "unknown"
+	}
+
 	@MainActor
 	static func noteWindowSize(_ size: CGSize, scene: UIWindowScene? = nil) {
-		let scene = scene ?? currentScene()
-		let insets = scene?.keyWindow?.safeAreaInsets ?? .zero
+		guard size.width > 0, size.height > 0 else { return }
+		lastReportedWindowSize = size
+		emitWindowLog(size: size, scene: scene)
+	}
+
+	@MainActor
+	private static func emitWindowLogIfPossible(scene: UIWindowScene? = nil) {
+		let size = lastReportedWindowSize
+		guard size.width > 0, size.height > 0 else { return }
+		emitWindowLog(size: size, scene: scene)
+	}
+
+	@MainActor
+	private static func layoutLoggingScene(_ scene: UIWindowScene?) -> UIWindowScene? {
+		scene ?? AppDelegate.orientationWindowScene() ?? currentScene()
+	}
+
+	@MainActor
+	private static func layoutLoggingWindow(scene: UIWindowScene?) -> UIWindow? {
+		if let streamWindow = AppDelegate.streamOrientationLockHost?.lockHost.view.window {
+			return streamWindow
+		}
+		return layoutLoggingScene(scene)?.keyWindow
+	}
+
+	@MainActor
+	private static func emitWindowLog(size: CGSize, scene: UIWindowScene?) {
+		let scene = layoutLoggingScene(scene)
+		let hinge = windowLogHingeState()
+		lastWindowLogHingeState = hinge
+		let safeAreaFragment: String
+		if let window = layoutLoggingWindow(scene: scene) {
+			let insets = window.safeAreaInsets
+			safeAreaFragment =
+				"safeArea top \(Int(insets.top), privacy: .public) left \(Int(insets.left), privacy: .public) bottom \(Int(insets.bottom), privacy: .public) right \(Int(insets.right), privacy: .public)"
+		} else {
+			safeAreaFragment = "safeArea n/a"
+		}
 		log.notice(
-			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, scale \(displayScale(in: scene), privacy: .public), foldable \(isFoldable, privacy: .public), folded \(isFolded(size), privacy: .public), safeArea top \(Int(insets.top), privacy: .public) left \(Int(insets.left), privacy: .public) bottom \(Int(insets.bottom), privacy: .public) right \(Int(insets.right), privacy: .public)"
+			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, hinge \(hinge, privacy: .public), scale \(displayScale(in: scene), privacy: .public), foldable \(isFoldable, privacy: .public), folded \(isFolded(size), privacy: .public), \(safeAreaFragment, privacy: .public)"
 		)
 	}
 

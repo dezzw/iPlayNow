@@ -187,7 +187,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 	static func windowSizeChanged(_ size: CGSize) {
 		guard size.width > 0, size.height > 0 else { return }
-		DeviceLayout.noteWindowSize(size, scene: DeviceLayout.currentScene())
+		DeviceLayout.noteWindowSize(size, scene: orientationWindowScene())
 		hingeOrGeometryChanged()
 	}
 

@@ -696,13 +696,17 @@ struct StreamView: View {
 	/// Centers overlay content on the full window while keeping interactive chrome clear of
 	/// Duo's asymmetric safe area (vertical bar / home indicator) via symmetric side insets.
 	private struct StreamWindowCenteredContent<Content: View>: View {
-		@ViewBuilder var content: () -> Content
+		var content: Content
+
+		init(@ViewBuilder content: () -> Content) {
+			self.content = content()
+		}
 
 		var body: some View {
 			GeometryReader { geo in
 				let insets = geo.safeAreaInsets
 				let side = max(insets.leading, insets.trailing)
-				content()
+				content
 					.frame(maxWidth: .infinity, maxHeight: .infinity)
 					.padding(.top, insets.top)
 					.padding(.bottom, insets.bottom)

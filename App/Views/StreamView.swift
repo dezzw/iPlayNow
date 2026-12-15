@@ -279,21 +279,22 @@ struct StreamView: View {
 	private var controllerOverlay: some View {
 		ZStack {
 			Color.black.opacity(0.85).ignoresSafeArea()
-			StreamOverlayFullWindowBounds(contentPadding: 24) { _ in
-				VStack(spacing: 8) {
-					Image(systemName: "gamecontroller.fill").font(.largeTitle)
-					Text("No controller connected").font(.title2.bold())
-					Text("Turn on your controller or pair it in Settings › Bluetooth, and \(game.title) starts as soon as it's found. You can also play with virtual controls or start without controls.")
-						.multilineTextAlignment(.center)
-						.foregroundStyle(.secondary)
-						.frame(maxWidth: 420)
-					ViewThatFits {
-						HStack { controllerChoices }
-						VStack { controllerChoices }
-					}
-					.padding(.top, 8)
+			VStack(spacing: 8) {
+				Image(systemName: "gamecontroller.fill").font(.largeTitle)
+				Text("No controller connected").font(.title2.bold())
+				Text("Turn on your controller or pair it in Settings › Bluetooth, and \(game.title) starts as soon as it's found. You can also play with virtual controls or start without controls.")
+					.multilineTextAlignment(.center)
+					.foregroundStyle(.secondary)
+					.frame(maxWidth: 420)
+				ViewThatFits {
+					HStack { controllerChoices }
+					VStack { controllerChoices }
 				}
+				.padding(.top, 8)
 			}
+			.padding(24)
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.ignoresSafeArea()
 		}
 	}
 
@@ -689,33 +690,6 @@ struct StreamView: View {
 
 	// MARK: - Overlays
 
-	/// Full-window overlay content inset by symmetric safe-area margins; scrolls when taller than the viewport.
-	private struct StreamOverlayFullWindowBounds<Content: View>: View {
-		var contentPadding: CGFloat = 0
-		@ViewBuilder var content: (_ maxContentWidth: CGFloat) -> Content
-
-		var body: some View {
-			GeometryReader { geo in
-				let insets = geo.safeAreaInsets
-				let side = max(insets.leading, insets.trailing)
-				let availableWidth = max(0, geo.size.width - side * 2)
-				let availableHeight = max(0, geo.size.height - insets.top - insets.bottom)
-				let maxContentWidth = max(0, availableWidth - contentPadding * 2)
-				ScrollView {
-					content(maxContentWidth)
-						.padding(contentPadding)
-						.frame(maxWidth: .infinity, minHeight: availableHeight, alignment: .center)
-				}
-				.frame(width: availableWidth, height: availableHeight)
-				.padding(.top, insets.top)
-				.padding(.bottom, insets.bottom)
-				.padding(.horizontal, side)
-			}
-			.frame(maxWidth: .infinity, maxHeight: .infinity)
-			.ignoresSafeArea()
-		}
-	}
-
 	@ViewBuilder
 	private func overlay(for session: StreamSession) -> some View {
 		switch session.state {
@@ -825,45 +799,44 @@ struct StreamView: View {
 	}
 
 	private func statusCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-		StreamOverlayFullWindowBounds { maxContentWidth in
-			VStack(spacing: 12, content: content)
-				.padding(24)
-				.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-				.frame(maxWidth: maxContentWidth)
-		}
+		VStack(spacing: 12, content: content)
+			.padding(24)
+			.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.ignoresSafeArea()
 	}
 
 	private var rotateOverlay: some View {
 		ZStack {
 			Color.black.opacity(0.85).ignoresSafeArea()
-			StreamOverlayFullWindowBounds { _ in
-				VStack(spacing: 8) {
-					Image(systemName: "rotate.right").font(.largeTitle)
-					Text("Turn your phone sideways").font(.title2.bold())
-					Text("Turn to landscape to play.").foregroundStyle(.secondary)
-					Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
-				}
+			VStack(spacing: 8) {
+				Image(systemName: "rotate.right").font(.largeTitle)
+				Text("Turn your phone sideways").font(.title2.bold())
+				Text("Turn to landscape to play.").foregroundStyle(.secondary)
+				Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
 			}
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.ignoresSafeArea()
 		}
 	}
 
 	private var pausedOverlay: some View {
 		ZStack {
 			Color.black.opacity(0.85).ignoresSafeArea()
-			StreamOverlayFullWindowBounds { _ in
-				VStack(spacing: 8) {
-					Image(systemName: "rectangle.portrait.and.arrow.forward").font(.largeTitle)
-					if session == nil {
-						Text("Open your phone to play").font(.title2.bold())
-						Text("\(game.title) starts as soon as you unfold.").foregroundStyle(.secondary)
-						Button("Cancel") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
-					} else {
-						Text("Paused").font(.title2.bold())
-						Text("Unfold to keep playing.").foregroundStyle(.secondary)
-						Button("Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
-					}
+			VStack(spacing: 8) {
+				Image(systemName: "rectangle.portrait.and.arrow.forward").font(.largeTitle)
+				if session == nil {
+					Text("Open your phone to play").font(.title2.bold())
+					Text("\(game.title) starts as soon as you unfold.").foregroundStyle(.secondary)
+					Button("Cancel") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+				} else {
+					Text("Paused").font(.title2.bold())
+					Text("Unfold to keep playing.").foregroundStyle(.secondary)
+					Button("Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
 				}
 			}
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.ignoresSafeArea()
 		}
 	}
 

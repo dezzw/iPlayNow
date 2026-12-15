@@ -191,15 +191,13 @@ enum DeviceLayout {
 
 	/// Horizontal padding for stream controls / overlays.
 	/// - Inner: `max(left, right)` so Duo's vertical bar stays clear on both sides.
-	/// - Outer: keep the cutout side at its real inset; soft-mirror only part of that
-	///   gap on the open side so clusters stay near the edges without full `max` pull-in.
+	/// - Outer: ignore the landscape cutout / status safe area. Streaming already hides
+	///   system overlays; virtual controls keep their own ~10pt edge margin, so the
+	///   reported ~84pt side inset only pulls clusters inward.
 	@MainActor
 	static func streamHorizontalSafeInsets(left: CGFloat, right: CGFloat) -> (left: CGFloat, right: CGFloat) {
 		if isHingeClosed {
-			let cutout = max(left, right)
-			let open = min(left, right)
-			let soft = open + (cutout - open) * 0.35
-			return left >= right ? (left, soft) : (soft, right)
+			return (0, 0)
 		}
 		let side = max(left, right)
 		return (side, side)

@@ -15,8 +15,8 @@ struct StreamView: View {
 	@State private var showMenuButton = false
 	@State private var hideMenuButton: Task<Void, Never>?
 	@State private var folded = false
-	/// Unfolded but the window is portrait: we wait (or pause) and ask the user
-	/// to turn the phone. Once a stream is landscape, AppDelegate locks it there.
+	/// Phone stream is portrait: pause and ask iOS for landscape (no instructional overlay).
+	/// Once landscape, AppDelegate locks orientation there.
 	@State private var portrait = false
 	@State private var windowSize: CGSize = .zero
 	@State private var hasController = ControllerInput.hasSupportedController
@@ -258,7 +258,7 @@ struct StreamView: View {
 			if folded {
 				pausedOverlay
 			} else if portrait {
-				rotateOverlay
+				waitingForLandscapeOverlay
 			} else if needsController && session == nil {
 				controllerOverlay
 			}
@@ -337,7 +337,7 @@ struct StreamView: View {
 
 	/// Used to map controller motion to the screen
 	private var interfaceOrientation: UIInterfaceOrientation? {
-		guard let scene = DeviceLayout.currentScene() else { return nil }
+		guard let scene = streamWindowScene() else { return nil }
 		if #available(iOS 26.0, *) {
 			return scene.effectiveGeometry.interfaceOrientation
 		}
@@ -394,7 +394,7 @@ struct StreamView: View {
 	}
 
 	private func streamWindowScene() -> UIWindowScene? {
-		AppDelegate.streamOrientationLockHost?.lockHost.view.window?.windowScene
+		AppDelegate.streamOrientationLockHost?.lockHost.viewIfLoaded?.window?.windowScene
 			?? DeviceLayout.currentScene()
 	}
 
@@ -409,13 +409,12 @@ struct StreamView: View {
 
 	private func portraitBlocksPlay(size: CGSize, hingeClosed: Bool) -> Bool {
 		guard !DeviceLayout.isPad else { return false }
-		if hingeClosed, !pauseWhenFolded {
-			if let orientation = interfaceOrientation {
-				return !orientation.isLandscape
-			}
-			return size.height > size.width
+		// Folded + pause: the unfold overlay owns this state.
+		if hingeClosed && pauseWhenFolded { return false }
+		if let orientation = interfaceOrientation {
+			return !orientation.isLandscape
 		}
-		return !hingeClosed && size.height > size.width
+		return size.height > size.width
 	}
 
 	private func update() {
@@ -427,8 +426,7 @@ struct StreamView: View {
 		let canPlay = !folded && !portrait
 		OuterDisplayOrientation.maybeRequestLandscape(
 			scene: streamWindowScene(),
-			pauseWhenFolded: pauseWhenFolded,
-			portraitBlocksPlay: portrait,
+			needsLandscape: portrait,
 			menuOpen: showMenu
 		)
 		guard session != nil else {
@@ -832,15 +830,14 @@ struct StreamView: View {
 		}
 	}
 
-	private var rotateOverlay: some View {
+	/// Quiet wait while `requestGeometryUpdate` rotates the stream to landscape.
+	private var waitingForLandscapeOverlay: some View {
 		ZStack {
 			Color.black.opacity(0.85).ignoresSafeArea()
 			StreamWindowCenteredContent {
-				VStack(spacing: 8) {
-					Image(systemName: "rotate.right").font(.largeTitle)
-					Text("Turn your phone sideways").font(.title2.bold())
-					Text("Turn to landscape to play.").foregroundStyle(.secondary)
-					Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+				VStack(spacing: 12) {
+					ProgressView().controlSize(.large)
+					Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered)
 				}
 			}
 		}

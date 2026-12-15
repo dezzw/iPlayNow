@@ -1031,12 +1031,10 @@ final class StreamMetalView: UIView {
 		)
 	}
 
-	/// Inner: max(left, right) for Duo's vertical bar. Outer: real insets.
+	/// Horizontal: max(left, right) so a one-sided cutout (outer) or Duo's vertical bar
+	/// (inner) keeps left/right clusters optically mirrored. Vertical: real top/bottom.
 	private func controlLayoutArea() -> CGRect {
 		let insets = safeAreaInsets
-		if DeviceLayout.isHingeClosed {
-			return bounds.inset(by: insets)
-		}
 		let side = max(insets.left, insets.right)
 		return bounds.inset(by: UIEdgeInsets(top: insets.top, left: side, bottom: insets.bottom, right: side))
 	}
@@ -1057,7 +1055,9 @@ final class StreamMetalView: UIView {
 			// the safe area if needed, but leave a gap at the bottom gesture edge.
 			let lastCentreInBar = bounds.maxY - halfHeight - 12
 			if firstCentreInBar <= lastCentreInBar {
-				let preferredCentre = (videoBottom + safeArea.maxY) / 2
+				// Centre in the full letterbox (video bottom → screen bottom), not the
+				// safe-area band — bottom inset alone was pulling View/Menu upward.
+				let preferredCentre = (videoBottom + bounds.maxY) / 2
 				return min(max(preferredCentre, firstCentreInBar), lastCentreInBar)
 			}
 		}

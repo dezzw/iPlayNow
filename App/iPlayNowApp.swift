@@ -89,7 +89,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	/// The stream modal's window scene while streaming; otherwise the foreground scene.
 	@MainActor
 	static func orientationWindowScene() -> UIWindowScene? {
-		if streaming, let scene = streamOrientationLockHost?.lockHost.view.window?.windowScene {
+		if streaming, let scene = streamOrientationLockHost?.lockHost.viewIfLoaded?.window?.windowScene {
 			return scene
 		}
 		return DeviceLayout.currentScene()

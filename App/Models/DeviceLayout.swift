@@ -151,7 +151,7 @@ enum DeviceLayout {
 	/// Maximum refresh rate for the stream window when active, otherwise the foreground scene, then `UIScreen.main`.
 	@MainActor
 	static func activeScreenMaximumFramesPerSecond() -> Int {
-		let streamScreen = AppDelegate.streamOrientationLockHost?.lockHost.view.window?.screen
+		let streamScreen = AppDelegate.streamOrientationLockHost?.lockHost.viewIfLoaded?.window?.screen
 		let sceneScreen = streamScreen ?? currentScene()?.screen
 		return sceneScreen?.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
 	}
@@ -219,7 +219,7 @@ enum DeviceLayout {
 
 	@MainActor
 	private static func layoutLoggingWindow(scene: UIWindowScene?) -> UIWindow? {
-		if let streamWindow = AppDelegate.streamOrientationLockHost?.lockHost.view.window {
+		if let streamWindow = AppDelegate.streamOrientationLockHost?.lockHost.viewIfLoaded?.window {
 			return streamWindow
 		}
 		return layoutLoggingScene(scene)?.keyWindow

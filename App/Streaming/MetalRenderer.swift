@@ -985,12 +985,18 @@ final class StreamMetalView: UIView {
 		let content = layoutContentSize()
 		CATransaction.begin()
 		CATransaction.setDisableActions(true)
-		metalLayer.frame = bounds
+		// Keep layer frame aspect matched to drawable size to avoid stretching when
+		// landscape orientation still reports portrait-sized bounds (outer cover).
+		metalLayer.frame = layerFrame(for: content)
 		metalLayer.contentsScale = scale
 		let size = CGSize(width: (content.width * scale).rounded(), height: (content.height * scale).rounded())
 		renderer.setDrawableSize(size)
 		CATransaction.commit()
-		let area = bounds.inset(by: safeAreaInsets)
+		// Horizontal: use max(left, right) so Duo's asymmetric vertical bar does not
+		// pull D-pad / face buttons to one edge. Vertical: keep real top/bottom insets.
+		let insets = safeAreaInsets
+		let side = max(insets.left, insets.right)
+		let area = bounds.inset(by: UIEdgeInsets(top: insets.top, left: side, bottom: insets.bottom, right: side))
 		let buttonY = bottomSystemButtonY(in: area)
 		if controls.frame != bounds || controlsArea != area || systemButtonY != buttonY {
 			resetTouches()
@@ -1010,12 +1016,31 @@ final class StreamMetalView: UIView {
 	}
 
 	/// Landscape interface can still report portrait-sized bounds on a foldable outer screen.
+	/// Only while the hinge is closed (cover display); never invent sizes on the inner screen.
 	private func layoutContentSize() -> CGSize {
 		let size = bounds.size
-		guard size.width > 0, size.height > 0, streamInterfaceOrientationIsLandscape(), size.height > size.width else {
+		guard size.width > 0, size.height > 0,
+			DeviceLayout.isHingeClosed,
+			streamInterfaceOrientationIsLandscape(),
+			size.height > size.width
+		else {
 			return size
 		}
 		return CGSize(width: size.height, height: size.width)
+	}
+
+	private func layerFrame(for content: CGSize) -> CGRect {
+		guard content.width > 0, content.height > 0,
+			abs(content.width - bounds.width) > 0.5 || abs(content.height - bounds.height) > 0.5
+		else {
+			return bounds
+		}
+		return CGRect(
+			x: bounds.midX - content.width / 2,
+			y: bounds.midY - content.height / 2,
+			width: content.width,
+			height: content.height
+		)
 	}
 
 	private func bottomSystemButtonY(in safeArea: CGRect) -> CGFloat {

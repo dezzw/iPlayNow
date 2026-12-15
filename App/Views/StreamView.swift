@@ -95,7 +95,9 @@ struct StreamView: View {
 				.onAppear { updateFolded(geo.size) }
 				.onChange(of: geo.size) { _, size in updateFolded(size) }
 		}
-		.ignoresSafeArea(.keyboard)
+		// Full-window size so overlays can center on the cover/inner panel; safe-area
+		// insets remain available to children (Duo's vertical bar is often asymmetric).
+		.ignoresSafeArea()
 		.statusBarHidden()
 		.persistentSystemOverlays(.hidden)
 		.defersSystemGestures(on: .all)
@@ -279,22 +281,22 @@ struct StreamView: View {
 	private var controllerOverlay: some View {
 		ZStack {
 			Color.black.opacity(0.85).ignoresSafeArea()
-			VStack(spacing: 8) {
-				Image(systemName: "gamecontroller.fill").font(.largeTitle)
-				Text("No controller connected").font(.title2.bold())
-				Text("Turn on your controller or pair it in Settings › Bluetooth, and \(game.title) starts as soon as it's found. You can also play with virtual controls or start without controls.")
-					.multilineTextAlignment(.center)
-					.foregroundStyle(.secondary)
-					.frame(maxWidth: 420)
-				ViewThatFits {
-					HStack { controllerChoices }
-					VStack { controllerChoices }
+			StreamWindowCenteredContent {
+				VStack(spacing: 8) {
+					Image(systemName: "gamecontroller.fill").font(.largeTitle)
+					Text("No controller connected").font(.title2.bold())
+					Text("Turn on your controller or pair it in Settings › Bluetooth, and \(game.title) starts as soon as it's found. You can also play with virtual controls or start without controls.")
+						.multilineTextAlignment(.center)
+						.foregroundStyle(.secondary)
+						.frame(maxWidth: 420)
+					ViewThatFits {
+						HStack { controllerChoices }
+						VStack { controllerChoices }
+					}
+					.padding(.top, 8)
 				}
-				.padding(.top, 8)
+				.padding(24)
 			}
-			.padding(24)
-			.frame(maxWidth: .infinity, maxHeight: .infinity)
-			.ignoresSafeArea()
 		}
 	}
 
@@ -398,6 +400,7 @@ struct StreamView: View {
 
 	private func orientedStreamSize(_ size: CGSize) -> CGSize {
 		guard size.width > 0, size.height > 0,
+			DeviceLayout.isHingeClosed,
 			let orientation = interfaceOrientation, orientation.isLandscape,
 			size.height > size.width
 		else { return size }
@@ -690,6 +693,25 @@ struct StreamView: View {
 
 	// MARK: - Overlays
 
+	/// Centers overlay content on the full window while keeping interactive chrome clear of
+	/// Duo's asymmetric safe area (vertical bar / home indicator) via symmetric side insets.
+	private struct StreamWindowCenteredContent<Content: View>: View {
+		@ViewBuilder var content: () -> Content
+
+		var body: some View {
+			GeometryReader { geo in
+				let insets = geo.safeAreaInsets
+				let side = max(insets.leading, insets.trailing)
+				content()
+					.frame(maxWidth: .infinity, maxHeight: .infinity)
+					.padding(.top, insets.top)
+					.padding(.bottom, insets.bottom)
+					.padding(.horizontal, side)
+			}
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+		}
+	}
+
 	@ViewBuilder
 	private func overlay(for session: StreamSession) -> some View {
 		switch session.state {
@@ -799,44 +821,44 @@ struct StreamView: View {
 	}
 
 	private func statusCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-		VStack(spacing: 12, content: content)
-			.padding(24)
-			.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-			.frame(maxWidth: .infinity, maxHeight: .infinity)
-			.ignoresSafeArea()
+		StreamWindowCenteredContent {
+			VStack(spacing: 12, content: content)
+				.padding(24)
+				.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+		}
 	}
 
 	private var rotateOverlay: some View {
 		ZStack {
 			Color.black.opacity(0.85).ignoresSafeArea()
-			VStack(spacing: 8) {
-				Image(systemName: "rotate.right").font(.largeTitle)
-				Text("Turn your phone sideways").font(.title2.bold())
-				Text("Turn to landscape to play.").foregroundStyle(.secondary)
-				Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+			StreamWindowCenteredContent {
+				VStack(spacing: 8) {
+					Image(systemName: "rotate.right").font(.largeTitle)
+					Text("Turn your phone sideways").font(.title2.bold())
+					Text("Turn to landscape to play.").foregroundStyle(.secondary)
+					Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+				}
 			}
-			.frame(maxWidth: .infinity, maxHeight: .infinity)
-			.ignoresSafeArea()
 		}
 	}
 
 	private var pausedOverlay: some View {
 		ZStack {
 			Color.black.opacity(0.85).ignoresSafeArea()
-			VStack(spacing: 8) {
-				Image(systemName: "rectangle.portrait.and.arrow.forward").font(.largeTitle)
-				if session == nil {
-					Text("Open your phone to play").font(.title2.bold())
-					Text("\(game.title) starts as soon as you unfold.").foregroundStyle(.secondary)
-					Button("Cancel") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
-				} else {
-					Text("Paused").font(.title2.bold())
-					Text("Unfold to keep playing.").foregroundStyle(.secondary)
-					Button("Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+			StreamWindowCenteredContent {
+				VStack(spacing: 8) {
+					Image(systemName: "rectangle.portrait.and.arrow.forward").font(.largeTitle)
+					if session == nil {
+						Text("Open your phone to play").font(.title2.bold())
+						Text("\(game.title) starts as soon as you unfold.").foregroundStyle(.secondary)
+						Button("Cancel") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+					} else {
+						Text("Paused").font(.title2.bold())
+						Text("Unfold to keep playing.").foregroundStyle(.secondary)
+						Button("Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+					}
 				}
 			}
-			.frame(maxWidth: .infinity, maxHeight: .infinity)
-			.ignoresSafeArea()
 		}
 	}
 

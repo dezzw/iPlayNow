@@ -47,6 +47,7 @@ struct StreamView: View {
 
 	/// Auto bitrate's key for the Wi-Fi network the stream started on (nil on mobile data)
 	@State private var bitrateKey: String?
+	@State private var streamDisplayScreenID: ObjectIdentifier?
 
 	/// The bitrate Auto bitrate has learned for this network. Not for games with their own video settings.
 	private var learnedBitrate: Int? {
@@ -441,8 +442,6 @@ struct StreamView: View {
 			}
 		}
 	}
-
-	@State private var streamDisplayScreenID: ObjectIdentifier?
 
 	// MARK: - Hot corners
 

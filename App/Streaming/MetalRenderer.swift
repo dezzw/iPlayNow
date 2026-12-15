@@ -317,10 +317,13 @@ final class MetalRenderer {
 	}
 
 	func setDrawableSize(_ size: CGSize) {
-		lock.withLock {
+		// Update `drawableSize` under the lock, but set the layer property outside it:
+		// `setDrawableSize:` can synchronously run presented handlers that take `lock` again.
+		let layerToUpdate = lock.withLock { () -> CAMetalLayer? in
 			drawableSize = size
-			layer?.drawableSize = size
+			return layer
 		}
+		layerToUpdate?.drawableSize = size
 	}
 
 	private func applyOutputMode(to layer: CAMetalLayer) {

@@ -50,6 +50,8 @@ struct StreamView: View {
 	/// Auto bitrate's key for the Wi-Fi network the stream started on (nil on mobile data)
 	@State private var bitrateKey: String?
 	@State private var streamDisplayScreenID: ObjectIdentifier?
+	/// Top of the bottom deck while half-folded, in the stream view. Nil when laptop mode is off.
+	@State private var halfFoldControlsMinY: CGFloat?
 
 	/// The bitrate Auto bitrate has learned for this network. Not for games with their own video settings.
 	private var learnedBitrate: Int? {
@@ -87,6 +89,9 @@ struct StreamView: View {
 	}
 
 	private var showsVirtualControls: Bool { acceptsScreenInput && wantsVirtualControls }
+
+	/// Corner chrome sits at the top of the screen, or just under the crease while half-folded.
+	private var halfFoldChromeTop: CGFloat { (halfFoldControlsMinY ?? 0) + 14 }
 
 	var body: some View {
 		GeometryReader { geo in
@@ -204,7 +209,12 @@ struct StreamView: View {
 					onMouse: { [weak session] in session?.sendMouse($0) },
 					onReset: { [weak session] in session?.resetScreenInput() },
 					onCornerTap: revealMenuButton,
-					onLeftCornerTap: revealGuideButton
+					onLeftCornerTap: revealGuideButton,
+					onHalfFoldControlsMinY: { y in
+						Task { @MainActor in
+							if halfFoldControlsMinY != y { halfFoldControlsMinY = y }
+						}
+					}
 				)
 				.ignoresSafeArea()
 			}
@@ -480,7 +490,7 @@ struct StreamView: View {
 			}
 		}
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-		.padding(.top, 14)
+		.padding(.top, halfFoldChromeTop)
 		.padding(.leading, 20)
 		.ignoresSafeArea()
 	}
@@ -493,7 +503,7 @@ struct StreamView: View {
 			.frame(width: 30, height: 30)
 			.background(.black.opacity(0.45), in: Circle())
 			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-			.padding(.top, 14)
+			.padding(.top, halfFoldChromeTop)
 			.padding(.leading, 20)
 			.ignoresSafeArea()
 			.allowsHitTesting(false)
@@ -530,7 +540,7 @@ struct StreamView: View {
 				.background(.black.opacity(0.55), in: Circle())
 		}
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-		.padding(.top, 14)
+		.padding(.top, halfFoldChromeTop)
 		.padding(.trailing, 20)
 		.ignoresSafeArea()
 	}
@@ -551,7 +561,7 @@ struct StreamView: View {
 		}
 		.foregroundStyle(.white)
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-		.padding(.top, 14)
+		.padding(.top, halfFoldChromeTop)
 		.padding(.horizontal, 20)
 		.ignoresSafeArea()
 		.allowsHitTesting(false)
@@ -708,7 +718,7 @@ struct StreamView: View {
 			}
 		case .streaming:
 			if session.settings.statsMode != .off && !(showSettingsHint && !showMenuButton) {
-				StatsOverlay(stats: session.stats, settings: session.settings, videoAspect: letterboxAspect(for: session))
+				StatsOverlay(stats: session.stats, settings: session.settings, videoAspect: halfFoldControlsMinY == nil ? letterboxAspect(for: session) : nil)
 					.allowsHitTesting(false)
 					.transition(.opacity)
 			}
@@ -1312,6 +1322,7 @@ private struct MetalStreamView: UIViewRepresentable {
 	let onReset: () -> Void
 	let onCornerTap: () -> Void
 	let onLeftCornerTap: () -> Void
+	let onHalfFoldControlsMinY: (CGFloat?) -> Void
 
 	func makeUIView(context: Context) -> StreamMetalView {
 		let view = StreamMetalView(renderer: renderer)
@@ -1332,5 +1343,7 @@ private struct MetalStreamView: UIViewRepresentable {
 		uiView.onReset = onReset
 		uiView.setControlsStyle(controlsStyle)
 		uiView.setInputMode(acceptsInput: acceptsInput, virtualControls: virtualControls, touchMouse: touchMouse)
+		uiView.onHalfFoldControlsMinY = onHalfFoldControlsMinY
+		uiView.reportHalfFoldControlsMinY()
 	}
 }

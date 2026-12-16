@@ -470,7 +470,7 @@ private struct VirtualControlsSettingsPage: View {
 				Toggle("Touch as mouse", isOn: $settings.touchMouse)
 					.gamepadRow("touchMouse")
 			} footer: {
-				Text("With a controller, tap the picture to click there and drag to drag. With virtual controls, the top half works like a trackpad: drag to move the pointer, tap to click, and tap then drag to hold the button. Either way, press and hold or tap with two fingers to right-click, and drag with two fingers to scroll.")
+				Text("With a controller, tap the picture to click there and drag to drag. With virtual controls, the top half works like a trackpad: drag to move the pointer, tap to click, and tap then drag to hold the button. Either way, press and hold or tap with two fingers to right-click, and drag with two fingers to scroll. Half-folded like a laptop, touching the picture does nothing.")
 			}
 
 			Section {
@@ -497,7 +497,7 @@ private struct VirtualControlsSettingsPage: View {
 					Toggle("Fixed sticks", isOn: $settings.fixedSticks)
 						.gamepadRow("fixedSticks")
 				} footer: {
-					Text("Sticks normally start wherever your thumb lands in the lower half. Fixed sticks stay in one spot on each side instead, and a touch near one moves it straight away.")
+					Text("Sticks normally start wherever your thumb lands in the lower half. Fixed sticks stay in one spot on each side instead, and a touch near one moves it straight away. Half-folded like a laptop, the sticks below the crease are floating even if this is on.")
 				}
 			}
 		}

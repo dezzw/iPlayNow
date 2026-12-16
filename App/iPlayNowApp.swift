@@ -9,6 +9,9 @@ extension Notification.Name {
 	static let sceneInterfaceOrientationDidChange = Notification.Name("iplaynow.sceneInterfaceOrientationDidChange")
 	/// Posted when hinge fold state or window geometry relevant to streaming changes.
 	static let deviceFoldStateDidChange = Notification.Name("iplaynow.deviceFoldStateDidChange")
+	/// Posted when `DeviceLayout.isHingePartiallyOpen` changes. Half-fold layout listens.
+	/// This does not request landscape.
+	static let deviceHingeStatusDidChange = Notification.Name("iplaynow.deviceHingeStatusDidChange")
 	/// Posted when an automatic landscape request fails (or its UI state must refresh).
 	static let streamLandscapeRequestDidChange = Notification.Name("iplaynow.streamLandscapeRequestDidChange")
 	/// Stream UI requested dismissal (UIKit modal presenter).

@@ -18,8 +18,8 @@ struct StreamView: View {
 	/// Phone stream is portrait: pause and ask iOS for landscape (no instructional overlay).
 	/// Once landscape, AppDelegate locks orientation there.
 	@State private var portrait = false
-	/// Auto-rotate gave up; show a short fallback instead of an endless spinner.
-	@State private var landscapeRetriesExhausted = false
+	/// Auto-rotate failed; show Cancel/Quit instead of waiting.
+	@State private var landscapeRequestFailed = false
 	@State private var windowSize: CGSize = .zero
 	@State private var hasController = ControllerInput.hasSupportedController
 	@State private var autoShowsControls = !ControllerInput.hasSupportedController
@@ -115,6 +115,9 @@ struct StreamView: View {
 			update()
 		}
 		.onReceive(NotificationCenter.default.publisher(for: .deviceFoldStateDidChange)) { _ in
+			update()
+		}
+		.onReceive(NotificationCenter.default.publisher(for: .streamLandscapeRequestDidChange)) { _ in
 			update()
 		}
 		.background {
@@ -359,7 +362,7 @@ struct StreamView: View {
 		}
 		session = nil
 		StreamLandscapeRequest.reset()
-		landscapeRetriesExhausted = false
+		landscapeRequestFailed = false
 		AppDelegate.setStreaming(false)
 	}
 
@@ -402,9 +405,9 @@ struct StreamView: View {
 			needsLandscape: portrait,
 			menuOpen: showMenu
 		)
-		let exhausted = StreamLandscapeRequest.didExhaustRetries
-		if landscapeRetriesExhausted != exhausted {
-			landscapeRetriesExhausted = exhausted
+		let failed = StreamLandscapeRequest.didFail
+		if landscapeRequestFailed != failed {
+			landscapeRequestFailed = failed
 		}
 		guard session != nil else {
 			if canPlay && !needsController && streamSceneActive { startSession() }
@@ -814,7 +817,7 @@ struct StreamView: View {
 			Color.black.opacity(0.85).ignoresSafeArea()
 			StreamWindowCenteredContent {
 				VStack(spacing: 12) {
-					if landscapeRetriesExhausted {
+					if landscapeRequestFailed {
 						Image(systemName: "rotate.right").font(.largeTitle)
 						Text("Couldn't switch to landscape").font(.title2.bold())
 						Text("Rotate your phone to continue, or quit.")

@@ -1,36 +1,31 @@
 import UIKit
 
 /// Asks iOS for landscape while streaming on iPhone. Portrait play is not supported.
+/// One request per portrait stretch: success is `effectiveGeometry` / landscape clear;
+/// any error shows the fallback immediately (no delayed retries or watchdog).
 enum StreamLandscapeRequest {
-	private static let maxAttempts = 4
-	private static let retryDelay: TimeInterval = 1.0
-	private static let inFlightTimeout: TimeInterval = 2.5
-
 	@MainActor private static var inFlight = false
-	@MainActor private static var awaitingRetry = false
-	@MainActor private static var attemptCount = 0
+	@MainActor private static var requestGeneration = 0
 	@MainActor private static var hingeWasClosed = false
-	@MainActor private static var retryTask: Task<Void, Never>?
-	@MainActor private static var watchdogTask: Task<Void, Never>?
 	@MainActor private static var lastLoggedOrientationRaw: Int?
 
-	/// Auto-rotate gave up; UI shows a short fallback instead of spinning forever.
-	@MainActor private(set) static var didExhaustRetries = false
+	/// Auto-rotate failed; UI shows Cancel/Quit instead of waiting.
+	@MainActor private(set) static var didFail = false
 
 	@MainActor
 	static func reset() {
 		lastLoggedOrientationRaw = nil
-		clearState(exhausted: false)
+		clearState(failed: false)
 	}
 
-	/// Fresh attempts only when the hinge enters or leaves `.closed`.
+	/// Fresh attempt window when the hinge enters or leaves `.closed`.
 	@MainActor
 	static func noteHingeState() {
 		let closed = DeviceLayout.isHingeClosed
 		guard closed != hingeWasClosed else { return }
 		hingeWasClosed = closed
 		lastLoggedOrientationRaw = nil
-		clearState(exhausted: false)
+		clearState(failed: false)
 	}
 
 	@MainActor
@@ -44,7 +39,7 @@ enum StreamLandscapeRequest {
 			)
 		}
 		if DeviceLayout.isLandscape(in: scene) {
-			clearState(exhausted: false)
+			clearState(failed: false)
 		}
 	}
 
@@ -55,98 +50,50 @@ enum StreamLandscapeRequest {
 		menuOpen: Bool
 	) {
 		if !needsLandscape {
-			clearState(exhausted: false)
+			clearState(failed: false)
 			return
 		}
 		if menuOpen {
-			inFlight = false
-			awaitingRetry = false
-			cancelScheduledWork()
+			invalidateInFlight()
 			return
 		}
-		guard !didExhaustRetries, !inFlight, !awaitingRetry else { return }
+		guard !didFail, !inFlight else { return }
 		guard let scene else { return }
 		guard #available(iOS 16.0, *) else { return }
 		if DeviceLayout.isLandscape(in: scene) {
-			clearState(exhausted: false)
-			return
-		}
-
-		attemptCount += 1
-		guard attemptCount <= maxAttempts else {
-			markExhausted()
+			clearState(failed: false)
 			return
 		}
 
 		inFlight = true
-		log.notice(
-			"requestGeometryUpdate landscape attempt \(attemptCount, privacy: .public)/\(maxAttempts, privacy: .public)"
-		)
+		requestGeneration += 1
+		let token = requestGeneration
+		log.notice("requestGeometryUpdate landscape")
 		scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { error in
-			DispatchQueue.main.async {
+			Task { @MainActor in
+				guard token == requestGeneration else { return }
 				inFlight = false
 				let ns = error as NSError
 				log.notice(
 					"requestGeometryUpdate landscape error domain \(ns.domain, privacy: .public) code \(ns.code, privacy: .public)"
 				)
-				handleAttemptFailed()
+				didFail = true
+				NotificationCenter.default.post(name: .streamLandscapeRequestDidChange, object: nil)
 			}
 		}
-		scheduleWatchdog()
 	}
 
 	@MainActor
-	private static func handleAttemptFailed() {
-		if attemptCount >= maxAttempts {
-			markExhausted()
-			return
-		}
-		awaitingRetry = true
-		retryTask?.cancel()
-		retryTask = Task { @MainActor in
-			try? await Task.sleep(nanoseconds: UInt64(retryDelay * 1_000_000_000))
-			guard !Task.isCancelled else { return }
-			awaitingRetry = false
-			NotificationCenter.default.post(name: .deviceFoldStateDidChange, object: nil)
-		}
-	}
-
-	@MainActor
-	private static func scheduleWatchdog() {
-		watchdogTask?.cancel()
-		watchdogTask = Task { @MainActor in
-			try? await Task.sleep(nanoseconds: UInt64(inFlightTimeout * 1_000_000_000))
-			guard !Task.isCancelled, inFlight else { return }
-			inFlight = false
-			log.notice("requestGeometryUpdate landscape watchdog timeout")
-			handleAttemptFailed()
-		}
-	}
-
-	@MainActor
-	private static func markExhausted() {
-		didExhaustRetries = true
+	private static func invalidateInFlight() {
+		guard inFlight else { return }
+		requestGeneration += 1
 		inFlight = false
-		awaitingRetry = false
-		cancelScheduledWork()
-		log.notice("requestGeometryUpdate landscape exhausted after \(maxAttempts, privacy: .public) attempts")
-		NotificationCenter.default.post(name: .deviceFoldStateDidChange, object: nil)
 	}
 
 	@MainActor
-	private static func clearState(exhausted: Bool) {
+	private static func clearState(failed: Bool) {
+		requestGeneration += 1
 		inFlight = false
-		awaitingRetry = false
-		attemptCount = 0
-		didExhaustRetries = exhausted
-		cancelScheduledWork()
-	}
-
-	@MainActor
-	private static func cancelScheduledWork() {
-		retryTask?.cancel()
-		retryTask = nil
-		watchdogTask?.cancel()
-		watchdogTask = nil
+		didFail = failed
 	}
 }

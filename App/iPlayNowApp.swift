@@ -113,13 +113,31 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		let current = scene.effectiveGeometry.interfaceOrientation
 		let innerScreen = DeviceLayout.isInnerScreen(in: scene)
 		let target = landscapeTarget(for: UIDevice.current.orientation, innerScreen: innerScreen)
+		// Unlock only while the body is rotating toward the other landscape; otherwise keep locked.
 		let lock = streaming && current.isLandscape && (target == nil || target == current)
 
-		guard lock != lockOrientation else { return }
+		let changed = lock != lockOrientation
 		lockOrientation = lock
+		if changed {
+			log.notice(
+				"Orientation lock preference \(lock, privacy: .public) (streaming \(streaming, privacy: .public), \(String(describing: current), privacy: .public))"
+			)
+		}
+		notifyOrientationLockHosts()
+	}
+
+	/// Re-assert the preference after the stream modal is on screen (system may have queried too early).
+	@available(iOS 26, *)
+	static func refreshOrientationLockPreference() {
+		updateLock()
+		notifyOrientationLockHosts()
+	}
+
+	@available(iOS 26, *)
+	private static func notifyOrientationLockHosts() {
 		streamOrientationLockHost?.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
 		streamOrientationLockHost?.lockHost.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
-		var controller = scene.keyWindow?.rootViewController
+		var controller = DeviceLayout.currentScene()?.keyWindow?.rootViewController
 		while let current = controller {
 			current.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
 			controller = current.presentedViewController
@@ -152,6 +170,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	static func setStreaming(_ value: Bool) {
 		streaming = value
 		updateLock()
+		if #available(iOS 26, *) {
+			notifyOrientationLockHosts()
+		}
 	}
 
 	static func windowSizeChanged(_ size: CGSize) {

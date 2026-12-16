@@ -25,9 +25,11 @@ final class StreamOrientationLockContainerController: UIViewController {
 		fatalError("init(coder:) has not been implemented")
 	}
 
+	/// Prefer the container itself (the presented VC). Forwarding only via the
+	/// hosting child left `isInterfaceOrientationLocked` false on Duo while streaming.
 	@available(iOS 26, *)
-	override var childForInterfaceOrientationLock: UIViewController? {
-		lockHost
+	override var prefersInterfaceOrientationLocked: Bool {
+		AppDelegate.lockOrientation
 	}
 
 	override var childForStatusBarHidden: UIViewController? {
@@ -62,6 +64,9 @@ final class StreamOrientationLockContainerController: UIViewController {
 		setNeedsStatusBarAppearanceUpdate()
 		setNeedsUpdateOfHomeIndicatorAutoHidden()
 		setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+		if #available(iOS 26, *) {
+			AppDelegate.refreshOrientationLockPreference()
+		}
 		StreamSessionPresenter.streamDidAppear(self)
 	}
 

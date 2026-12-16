@@ -22,6 +22,10 @@ enum DeviceLayout {
 	}
 
 	@MainActor private static var hingeFoldState: HingeFoldState = .unknown
+	@MainActor private static var lastReportedWindowSize: CGSize = .zero
+	@MainActor private static var lastWindowLogHingeState: String?
+	/// Dedupes identical Window diagnostic lines across GeometryReader / geometry callbacks.
+	@MainActor private static var lastWindowLogSignature: String?
 	/// Per-source hinge payloads (values are `DeviceHingeContext` on iOS 27.1+).
 	@MainActor private static var hingeContexts: [HingeSource: Any] = [:]
 	/// Active stream presentation; stream hinge updates must match this id.
@@ -55,12 +59,19 @@ enum DeviceLayout {
 
 		let previousDerived = hingeFoldState
 		hingeFoldState = derivedFoldState()
-		guard hingeFoldState != previousDerived else { return }
-		let status = (storedHingeContext as? DeviceHingeContext)?.hinge.map { String(describing: $0.status) } ?? "none"
-		log.notice(
-			"Hinge fold state \(String(describing: hingeFoldState), privacy: .public) (status \(status, privacy: .public), source \(String(describing: source), privacy: .public))"
-		)
-		AppDelegate.hingeOrGeometryChanged()
+		let derivedChanged = hingeFoldState != previousDerived
+		let hingeLogState = windowLogHingeState()
+		let hingeLogChanged = hingeLogState != lastWindowLogHingeState
+		if derivedChanged {
+			let status = (storedHingeContext as? DeviceHingeContext)?.hinge.map { String(describing: $0.status) } ?? "none"
+			log.notice(
+				"Hinge fold state \(String(describing: hingeFoldState), privacy: .public) (status \(status, privacy: .public), source \(String(describing: source), privacy: .public))"
+			)
+			AppDelegate.hingeOrGeometryChanged()
+		}
+		if derivedChanged || hingeLogChanged {
+			emitWindowLogIfPossible()
+		}
 	}
 
 	@available(iOS 27.1, *)
@@ -87,8 +98,14 @@ enum DeviceLayout {
 		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
 		let previousDerived = hingeFoldState
 		hingeFoldState = derivedFoldState()
-		guard hingeFoldState != previousDerived else { return }
-		AppDelegate.hingeOrGeometryChanged()
+		let derivedChanged = hingeFoldState != previousDerived
+		let hingeLogChanged = windowLogHingeState() != lastWindowLogHingeState
+		if derivedChanged {
+			AppDelegate.hingeOrGeometryChanged()
+		}
+		if derivedChanged || hingeLogChanged {
+			emitWindowLogIfPossible()
+		}
 	}
 
 	@available(iOS 27.1, *)
@@ -133,6 +150,14 @@ enum DeviceLayout {
 		return scene?.traitCollection.displayScale ?? UITraitCollection.current.displayScale
 	}
 
+	/// Maximum refresh rate for the stream window when active, otherwise the foreground scene, then `UIScreen.main`.
+	@MainActor
+	static func activeScreenMaximumFramesPerSecond() -> Int {
+		let streamScreen = AppDelegate.streamOrientationLockHost?.lockHost.viewIfLoaded?.window?.screen
+		let sceneScreen = streamScreen ?? currentScene()?.screen
+		return sceneScreen?.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
+	}
+
 	/// True when streaming on the inner display (fully or partially open).
 	@MainActor
 	static func isInnerScreen(in scene: UIWindowScene? = nil) -> Bool {
@@ -145,7 +170,7 @@ enum DeviceLayout {
 
 	/// True only after a confirmed `.closed` hinge status (outer display).
 	@MainActor
-	static func isFolded(_ size: CGSize) -> Bool {
+	static var isHingeClosed: Bool {
 		guard !isPad else { return false }
 		if #available(iOS 27.1, *) {
 			return hingeFoldState == .closed
@@ -153,11 +178,105 @@ enum DeviceLayout {
 		return false
 	}
 
+	/// Interface orientation for the stream / foreground scene (iOS 26+ uses effective geometry).
+	@MainActor
+	static func interfaceOrientation(in scene: UIWindowScene? = nil) -> UIInterfaceOrientation? {
+		guard let scene = scene ?? AppDelegate.orientationWindowScene() ?? currentScene() else { return nil }
+		if #available(iOS 26.0, *) {
+			return scene.effectiveGeometry.interfaceOrientation
+		}
+		return scene.interfaceOrientation
+	}
+
+	@MainActor
+	static func isLandscape(in scene: UIWindowScene? = nil) -> Bool {
+		interfaceOrientation(in: scene)?.isLandscape == true
+	}
+
+	/// Cover display can report portrait bounds while interface orientation is already landscape.
+	@MainActor
+	static func layoutSizeMatchingOrientation(_ size: CGSize, landscape: Bool) -> CGSize {
+		guard isHingeClosed, landscape, size.width > 0, size.height > size.width else { return size }
+		return CGSize(width: size.height, height: size.width)
+	}
+
+	/// Horizontal padding for stream controls / overlays.
+	/// - Inner: `max(left, right)` so Duo's vertical bar stays clear on both sides.
+	/// - Outer: ignore the landscape cutout / status safe area. Streaming already hides
+	///   system overlays; virtual controls keep their own ~10pt edge margin, so the
+	///   reported ~84pt side inset only pulls clusters inward.
+	@MainActor
+	static func streamHorizontalSafeInsets(left: CGFloat, right: CGFloat) -> (left: CGFloat, right: CGFloat) {
+		if isHingeClosed {
+			return (0, 0)
+		}
+		let side = max(left, right)
+		return (side, side)
+	}
+
+	/// Textual hinge state for the Window diagnostics line (`closed` / `partiallyOpen` / `fullyOpen` / `unknown`).
+	@MainActor
+	static func windowLogHingeState() -> String {
+		if #available(iOS 27.1, *) {
+			guard !hingeContexts.isEmpty else { return "unknown" }
+			guard let hinge = (storedHingeContext as? DeviceHingeContext)?.hinge else { return "unknown" }
+			switch hinge.status {
+			case .closed: return "closed"
+			case .fullyOpen: return "fullyOpen"
+			case .partiallyOpen: return "partiallyOpen"
+			default: return "unknown"
+			}
+		}
+		return "unknown"
+	}
+
 	@MainActor
 	static func noteWindowSize(_ size: CGSize, scene: UIWindowScene? = nil) {
-		let scene = scene ?? currentScene()
+		guard size.width > 0, size.height > 0 else { return }
+		lastReportedWindowSize = size
+		emitWindowLog(size: size, scene: scene)
+	}
+
+	@MainActor
+	private static func emitWindowLogIfPossible(scene: UIWindowScene? = nil) {
+		let size = lastReportedWindowSize
+		guard size.width > 0, size.height > 0 else { return }
+		emitWindowLog(size: size, scene: scene)
+	}
+
+	@MainActor
+	private static func layoutLoggingScene(_ scene: UIWindowScene?) -> UIWindowScene? {
+		scene ?? AppDelegate.orientationWindowScene() ?? currentScene()
+	}
+
+	@MainActor
+	private static func layoutLoggingWindow(scene: UIWindowScene?) -> UIWindow? {
+		if let streamWindow = AppDelegate.streamOrientationLockHost?.lockHost.viewIfLoaded?.window {
+			return streamWindow
+		}
+		return layoutLoggingScene(scene)?.keyWindow
+	}
+
+	@MainActor
+	private static func emitWindowLog(size: CGSize, scene: UIWindowScene?) {
+		let scene = layoutLoggingScene(scene)
+		let hinge = windowLogHingeState()
+		lastWindowLogHingeState = hinge
+		let safeAreaFragment: String
+		if let window = layoutLoggingWindow(scene: scene) {
+			let insets = window.safeAreaInsets
+			safeAreaFragment =
+				"safeArea top \(Int(insets.top)) left \(Int(insets.left)) bottom \(Int(insets.bottom)) right \(Int(insets.right))"
+		} else {
+			safeAreaFragment = "safeArea n/a"
+		}
+		let scale = displayScale(in: scene)
+		let signature =
+			"\(Int(size.width))x\(Int(size.height))|\(hinge)|\(scale)|\(isFoldable)|\(isHingeClosed)|\(safeAreaFragment)"
+		guard signature != lastWindowLogSignature else { return }
+		lastWindowLogSignature = signature
 		log.notice(
-			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, scale \(displayScale(in: scene), privacy: .public), foldable \(isFoldable, privacy: .public), folded \(isFolded(size), privacy: .public)"
+			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, hinge \(hinge, privacy: .public), scale \(scale, privacy: .public), foldable \(isFoldable, privacy: .public), hingeClosed \(isHingeClosed, privacy: .public), \(safeAreaFragment, privacy: .public)"
 		)
 	}
 

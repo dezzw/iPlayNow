@@ -235,6 +235,8 @@ struct StreamSettings: Codable, Equatable {
 	var highRefreshDisplay: Bool = true
 	/// Experimental: make an in-between frame for each pair of real ones (FrameGen.metal)
 	var frameGeneration: Bool = false
+	/// On a foldable phone, pause the stream when the hinge reports closed (outer screen).
+	var pauseWhenFolded: Bool = true
 
 	/// HDR needs HEVC
 	var effectiveCodec: VideoCodecChoice { hdr ? .h265 : codec }
@@ -299,6 +301,7 @@ struct StreamSettings: Codable, Equatable {
 		autoBitrate = try c.decodeIfPresent(Bool.self, forKey: .autoBitrate) ?? d.autoBitrate
 		highRefreshDisplay = try c.decodeIfPresent(Bool.self, forKey: .highRefreshDisplay) ?? d.highRefreshDisplay
 		frameGeneration = try c.decodeIfPresent(Bool.self, forKey: .frameGeneration) ?? d.frameGeneration
+		pauseWhenFolded = try c.decodeIfPresent(Bool.self, forKey: .pauseWhenFolded) ?? d.pauseWhenFolded
 	}
 }
 

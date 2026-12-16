@@ -15,9 +15,11 @@ struct StreamView: View {
 	@State private var showMenuButton = false
 	@State private var hideMenuButton: Task<Void, Never>?
 	@State private var folded = false
-	/// Unfolded but the window is portrait: we wait (or pause) and ask the user
-	/// to turn the phone. Once a stream is landscape, AppDelegate locks it there.
+	/// Phone stream is portrait: pause and ask iOS for landscape (no instructional overlay).
+	/// Once landscape, AppDelegate locks orientation there.
 	@State private var portrait = false
+	/// Auto-rotate failed; show Cancel/Quit instead of waiting.
+	@State private var landscapeRequestFailed = false
 	@State private var windowSize: CGSize = .zero
 	@State private var hasController = ControllerInput.hasSupportedController
 	@State private var autoShowsControls = !ControllerInput.hasSupportedController
@@ -47,6 +49,7 @@ struct StreamView: View {
 
 	/// Auto bitrate's key for the Wi-Fi network the stream started on (nil on mobile data)
 	@State private var bitrateKey: String?
+	@State private var streamDisplayScreenID: ObjectIdentifier?
 
 	/// The bitrate Auto bitrate has learned for this network. Not for games with their own video settings.
 	private var learnedBitrate: Int? {
@@ -76,6 +79,8 @@ struct StreamView: View {
 		}
 	}
 
+	private var pauseWhenFolded: Bool { settingsStore.settings.pauseWhenFolded }
+
 	private var acceptsScreenInput: Bool {
 		guard let session else { return false }
 		return session.state == .streaming && !folded && !portrait && streamSceneActive && !showMenu
@@ -85,11 +90,16 @@ struct StreamView: View {
 
 	var body: some View {
 		GeometryReader { geo in
+			let layout = orientedStreamSize(geo.size)
 			content
+				.frame(width: layout.width, height: layout.height)
+				.frame(maxWidth: .infinity, maxHeight: .infinity)
 				.onAppear { updateFolded(geo.size) }
 				.onChange(of: geo.size) { _, size in updateFolded(size) }
 		}
-		.ignoresSafeArea(.keyboard)
+		// Full-window size so overlays can center on the cover/inner panel; safe-area
+		// insets remain available to children (Duo's vertical bar is often asymmetric).
+		.ignoresSafeArea()
 		.statusBarHidden()
 		.persistentSystemOverlays(.hidden)
 		.defersSystemGestures(on: .all)
@@ -100,10 +110,14 @@ struct StreamView: View {
 		}
 		.onDisappear(perform: stop)
 		.onReceive(NotificationCenter.default.publisher(for: .sceneInterfaceOrientationDidChange)) { _ in
-			// Landscape ↔ landscape keeps the same window size; geometry carries the new orientation.
+			// Pre-26 bridge (and any non-geometry poster). iOS 26+ geometry already
+			// refreshes StreamView via deviceFoldStateDidChange.
 			update()
 		}
 		.onReceive(NotificationCenter.default.publisher(for: .deviceFoldStateDidChange)) { _ in
+			update()
+		}
+		.onReceive(NotificationCenter.default.publisher(for: .streamLandscapeRequestDidChange)) { _ in
 			update()
 		}
 		.background {
@@ -134,7 +148,10 @@ struct StreamView: View {
 		.onChange(of: phone.isHot) { _, hot in
 			if hot, settings.fps > 30 { flashHeatWarning() }
 		}
-		.onChange(of: settings) { _, new in session?.apply(new) }
+		.onChange(of: settings) { _, new in
+			session?.apply(new)
+			update()
+		}
 		.onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { notification in
 			guard matchesStreamScene(notification) else { return }
 			streamSceneActive = false
@@ -162,6 +179,7 @@ struct StreamView: View {
 			if !open {
 				menuNavigation.path.removeAll()
 				quitArmed = false
+				update()
 			}
 		}
 	}
@@ -241,7 +259,7 @@ struct StreamView: View {
 			if folded {
 				pausedOverlay
 			} else if portrait {
-				rotateOverlay
+				waitingForLandscapeOverlay
 			} else if needsController && session == nil {
 				controllerOverlay
 			}
@@ -264,20 +282,22 @@ struct StreamView: View {
 	private var controllerOverlay: some View {
 		ZStack {
 			Color.black.opacity(0.85).ignoresSafeArea()
-			VStack(spacing: 8) {
-				Image(systemName: "gamecontroller.fill").font(.largeTitle)
-				Text("No controller connected").font(.title2.bold())
-				Text("Turn on your controller or pair it in Settings › Bluetooth, and \(game.title) starts as soon as it's found. You can also play with virtual controls or start without controls.")
-					.multilineTextAlignment(.center)
-					.foregroundStyle(.secondary)
-					.frame(maxWidth: 420)
-				ViewThatFits {
-					HStack { controllerChoices }
-					VStack { controllerChoices }
+			StreamWindowCenteredContent {
+				VStack(spacing: 8) {
+					Image(systemName: "gamecontroller.fill").font(.largeTitle)
+					Text("No controller connected").font(.title2.bold())
+					Text("Turn on your controller or pair it in Settings › Bluetooth, and \(game.title) starts as soon as it's found. You can also play with virtual controls or start without controls.")
+						.multilineTextAlignment(.center)
+						.foregroundStyle(.secondary)
+						.frame(maxWidth: 420)
+					ViewThatFits {
+						HStack { controllerChoices }
+						VStack { controllerChoices }
+					}
+					.padding(.top, 8)
 				}
-				.padding(.top, 8)
+				.padding(24)
 			}
-			.padding(24)
 		}
 	}
 
@@ -299,10 +319,7 @@ struct StreamView: View {
 	private func matchesStreamScene(_ notification: Notification) -> Bool {
 		guard let scene = notification.object as? UIScene else { return false }
 		guard let windowScene = scene as? UIWindowScene else { return false }
-		guard let streamScene = AppDelegate.streamOrientationLockHost?.lockHost.view.window?.windowScene else {
-			return windowScene === DeviceLayout.currentScene()
-		}
-		return windowScene === streamScene
+		return windowScene === AppDelegate.orientationWindowScene()
 	}
 
 	private func endStream() {
@@ -318,11 +335,7 @@ struct StreamView: View {
 
 	/// Used to map controller motion to the screen
 	private var interfaceOrientation: UIInterfaceOrientation? {
-		guard let scene = DeviceLayout.currentScene() else { return nil }
-		if #available(iOS 26.0, *) {
-			return scene.effectiveGeometry.interfaceOrientation
-		}
-		return scene.interfaceOrientation
+		DeviceLayout.interfaceOrientation(in: AppDelegate.orientationWindowScene())
 	}
 
 	private func startSession() {
@@ -348,12 +361,13 @@ struct StreamView: View {
 			}
 		}
 		session = nil
+		StreamLandscapeRequest.reset()
+		landscapeRequestFailed = false
 		AppDelegate.setStreaming(false)
 	}
 
-	/// On a foldable, streaming only happens on the inner screen: we wait for the
-	/// unfold before launching, and pause if it's folded mid-session.
-	/// iPhones play in landscape, while an iPad plays in any window shape.
+	/// Foldable phones wait on the inner screen by default; with pause-when-folded off,
+	/// the outer screen can play in landscape. iPhones play in landscape; iPad in any shape.
 	private func updateFolded(_ size: CGSize) {
 		guard size.width > 0, size.height > 0 else { return }
 		windowSize = size
@@ -361,13 +375,40 @@ struct StreamView: View {
 		update()
 	}
 
+	private func orientedStreamSize(_ size: CGSize) -> CGSize {
+		DeviceLayout.layoutSizeMatchingOrientation(
+			size,
+			landscape: interfaceOrientation?.isLandscape == true
+		)
+	}
+
+	private func portraitBlocksPlay(size: CGSize, hingeClosed: Bool) -> Bool {
+		guard !DeviceLayout.isPad else { return false }
+		// Folded + pause: the unfold overlay owns this state.
+		if hingeClosed && pauseWhenFolded { return false }
+		if let orientation = interfaceOrientation {
+			return !orientation.isLandscape
+		}
+		return size.height > size.width
+	}
+
 	private func update() {
 		let size = windowSize
 		guard size.width > 0, size.height > 0 else { return }
-		let isFolded = DeviceLayout.isFolded(size)
-		folded = isFolded
-		portrait = !isFolded && !DeviceLayout.isPad && size.height > size.width
-		let canPlay = !isFolded && !portrait
+		let hingeClosed = DeviceLayout.isHingeClosed
+		folded = hingeClosed && pauseWhenFolded
+		portrait = portraitBlocksPlay(size: size, hingeClosed: hingeClosed)
+		let canPlay = !folded && !portrait
+		let scene = AppDelegate.orientationWindowScene()
+		StreamLandscapeRequest.maybeRequestLandscape(
+			scene: scene,
+			needsLandscape: portrait,
+			menuOpen: showMenu
+		)
+		let failed = StreamLandscapeRequest.didFail
+		if landscapeRequestFailed != failed {
+			landscapeRequestFailed = failed
+		}
 		guard session != nil else {
 			if canPlay && !needsController && streamSceneActive { startSession() }
 			return
@@ -375,6 +416,13 @@ struct StreamView: View {
 		session?.setPaused(!canPlay || !streamSceneActive)
 		if let orientation = interfaceOrientation {
 			session?.input.interfaceOrientation = orientation
+		}
+		if let screen = scene?.screen {
+			let id = ObjectIdentifier(screen)
+			if streamDisplayScreenID != id {
+				streamDisplayScreenID = id
+				session?.noteDisplayScreenChanged()
+			}
 		}
 	}
 
@@ -623,6 +671,30 @@ struct StreamView: View {
 
 	// MARK: - Overlays
 
+	/// Centers overlay content on the full window. Horizontal padding follows
+	/// `DeviceLayout.streamHorizontalSafeInsets`; vertical uses the larger of top/bottom.
+	private struct StreamWindowCenteredContent<Content: View>: View {
+		var content: Content
+
+		init(@ViewBuilder content: () -> Content) {
+			self.content = content()
+		}
+
+		var body: some View {
+			GeometryReader { geo in
+				let insets = geo.safeAreaInsets
+				let sides = DeviceLayout.streamHorizontalSafeInsets(left: insets.leading, right: insets.trailing)
+				let vertical = max(insets.top, insets.bottom)
+				content
+					.frame(maxWidth: .infinity, maxHeight: .infinity)
+					.padding(.vertical, vertical)
+					.padding(.leading, sides.left)
+					.padding(.trailing, sides.right)
+			}
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+		}
+	}
+
 	@ViewBuilder
 	private func overlay(for session: StreamSession) -> some View {
 		switch session.state {
@@ -732,19 +804,30 @@ struct StreamView: View {
 	}
 
 	private func statusCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-		VStack(spacing: 12, content: content)
-			.padding(24)
-			.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+		StreamWindowCenteredContent {
+			VStack(spacing: 12, content: content)
+				.padding(24)
+				.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+		}
 	}
 
-	private var rotateOverlay: some View {
+	/// Quiet wait while `requestGeometryUpdate` rotates the stream to landscape.
+	private var waitingForLandscapeOverlay: some View {
 		ZStack {
 			Color.black.opacity(0.85).ignoresSafeArea()
-			VStack(spacing: 8) {
-				Image(systemName: "rotate.right").font(.largeTitle)
-				Text("Turn your phone sideways").font(.title2.bold())
-				Text("Turn to landscape to play.").foregroundStyle(.secondary)
-				Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+			StreamWindowCenteredContent {
+				VStack(spacing: 12) {
+					if landscapeRequestFailed {
+						Image(systemName: "rotate.right").font(.largeTitle)
+						Text("Couldn't switch to landscape").font(.title2.bold())
+						Text("Rotate your phone to continue, or quit.")
+							.foregroundStyle(.secondary)
+							.multilineTextAlignment(.center)
+					} else {
+						ProgressView().controlSize(.large)
+					}
+					Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered)
+				}
 			}
 		}
 	}
@@ -752,16 +835,18 @@ struct StreamView: View {
 	private var pausedOverlay: some View {
 		ZStack {
 			Color.black.opacity(0.85).ignoresSafeArea()
-			VStack(spacing: 8) {
-				Image(systemName: "rectangle.portrait.and.arrow.forward").font(.largeTitle)
-				if session == nil {
-					Text("Open your phone to play").font(.title2.bold())
-					Text("\(game.title) starts as soon as you unfold.").foregroundStyle(.secondary)
-					Button("Cancel") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
-				} else {
-					Text("Paused").font(.title2.bold())
-					Text("Unfold to keep playing.").foregroundStyle(.secondary)
-					Button("Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+			StreamWindowCenteredContent {
+				VStack(spacing: 8) {
+					Image(systemName: "rectangle.portrait.and.arrow.forward").font(.largeTitle)
+					if session == nil {
+						Text("Open your phone to play").font(.title2.bold())
+						Text("\(game.title) starts as soon as you unfold.").foregroundStyle(.secondary)
+						Button("Cancel") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+					} else {
+						Text("Paused").font(.title2.bold())
+						Text("Unfold to keep playing.").foregroundStyle(.secondary)
+						Button("Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+					}
 				}
 			}
 		}

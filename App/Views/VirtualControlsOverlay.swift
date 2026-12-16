@@ -114,7 +114,7 @@ final class VirtualControlsOverlay: UIView {
 		let row = safeArea.maxY - 71 - 54 * s
 		// Sit just above the D-pad and face buttons, even on the taller inner screen.
 		let shoulders = row - 86 * s
-		let middle = safeArea.midX
+		let middle = bounds.midX
 		func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 44, _ h: CGFloat = 44) -> CGRect {
 			CGRect(x: x - w * s / 2, y: y - h * s / 2, width: w * s, height: h * s)
 		}

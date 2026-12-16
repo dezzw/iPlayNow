@@ -395,7 +395,6 @@ final class StreamSession {
 	func setPaused(_ paused: Bool) {
 		guard paused != self.paused else { return }
 		self.paused = paused
-		log.notice("Stream \(paused ? "paused" : "resumed", privacy: .public) (local render/audio; cloud session keeps running)")
 		renderer?.setPaused(paused)
 		audio.muted = paused
 		applyMicState()

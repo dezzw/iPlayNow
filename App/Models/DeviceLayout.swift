@@ -1,33 +1,26 @@
-import SwiftUI
 import UIKit
 
-/// Foldable inner vs outer display on iPhone Duo (iOS 27.1+), via public hinge APIs.
-/// On earlier OS releases this type does not treat the device as foldable, so streaming
-/// is never paused for fold state alone.
+/// Works out whether we're on a foldable, and which of its screens we're on.
+///
+/// Both iPhone Duo screens are a similar shape (inner 2853×2007px, outer
+/// 2034×1398px, both about 1.4:1), so they're told apart by size. The inner
+/// screen's short side is far bigger than any normal iPhone's (1320px at most).
+/// Sizes are compared in pixels, not points: Display Zoom ("Larger Text")
+/// shrinks the point size of the same panel.
+///
+/// iPads are never foldables, even though the bigger ones have screens as wide
+/// as the Duo's inner one. Their windows can be any size (Split View, Stage
+/// Manager), so a small window mustn't read as "folded".
 enum DeviceLayout {
-	enum HingeSource: Hashable {
-		case appRoot
-		case stream
-	}
-
 	static let isPad = UIDevice.current.userInterfaceIdiom == .pad
 	/// What to call this device in messages: "phone" or "iPad"
 	static var deviceNoun: String { isPad ? "iPad" : "phone" }
 
-	private enum HingeFoldState: Equatable {
-		case unknown
-		case notFoldable
-		case closed
-		case inner
-	}
-
-	@MainActor private static var hingeFoldState: HingeFoldState = .unknown
-	/// Per-source hinge payloads (values are `DeviceHingeContext` on iOS 27.1+).
-	@MainActor private static var hingeContexts: [HingeSource: Any] = [:]
-	/// Active stream presentation; stream hinge updates must match this id.
-	@MainActor private static var activeStreamHingeSession: UUID?
-	/// Type-erased latest merged `DeviceHingeContext` for diagnostics (stream preferred).
-	@MainActor private static var storedHingeContext: Any?
+	private static let innerScreenMinShortSidePixels: CGFloat = 1700
+	/// Model identifiers of known foldables. Others are picked up the first time
+	/// an inner-screen-sized window is seen.
+	private static let knownFoldables: Set<String> = ["iPhone19,4"]
+	private static let seenInnerScreenKey = "seenFoldableInnerScreen"
 
 	static let modelIdentifier: String = {
 		var info = utsname()
@@ -37,147 +30,28 @@ enum DeviceLayout {
 		}
 	}()
 
-	@MainActor
-	static func currentScene() -> UIWindowScene? {
-		UIApplication.shared.connectedScenes
-			.compactMap { $0 as? UIWindowScene }
-			.first { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
-			?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-	}
-
-	/// Merged hinge update from app root or stream UI (iOS 27.1+).
-	@available(iOS 27.1, *)
-	@MainActor
-	static func updateHingeContext(_ context: DeviceHingeContext, from source: HingeSource, streamSession: UUID? = nil) {
-		if source == .stream, streamSession != activeStreamHingeSession { return }
-		hingeContexts[source] = context
-		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
-
-		let previousDerived = hingeFoldState
-		hingeFoldState = derivedFoldState()
-		guard hingeFoldState != previousDerived else { return }
-		let status = (storedHingeContext as? DeviceHingeContext)?.hinge.map { String(describing: $0.status) } ?? "none"
-		log.notice(
-			"Hinge fold state \(String(describing: hingeFoldState), privacy: .public) (status \(status, privacy: .public), source \(String(describing: source), privacy: .public))"
-		)
-		AppDelegate.hingeOrGeometryChanged()
-	}
-
-	@available(iOS 27.1, *)
-	@MainActor
-	static func beginStreamHingeSession(_ session: UUID) {
-		activeStreamHingeSession = session
-		hingeContexts.removeValue(forKey: .stream)
-		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
-	}
-
-	@available(iOS 27.1, *)
-	@MainActor
-	static func endStreamHingeSession(_ session: UUID) {
-		guard activeStreamHingeSession == session else { return }
-		activeStreamHingeSession = nil
-		removeHingeSource(.stream)
-	}
-
-	@available(iOS 27.1, *)
-	@MainActor
-	private static func removeHingeSource(_ source: HingeSource) {
-		guard hingeContexts[source] != nil else { return }
-		hingeContexts.removeValue(forKey: source)
-		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
-		let previousDerived = hingeFoldState
-		hingeFoldState = derivedFoldState()
-		guard hingeFoldState != previousDerived else { return }
-		AppDelegate.hingeOrGeometryChanged()
-	}
-
-	@available(iOS 27.1, *)
-	@MainActor
-	private static func hingeContext(for source: HingeSource) -> DeviceHingeContext? {
-		hingeContexts[source] as? DeviceHingeContext
-	}
-
-	@available(iOS 27.1, *)
-	@MainActor
-	private static func derivedFoldState() -> HingeFoldState {
-		guard !hingeContexts.isEmpty else { return .unknown }
-		guard let hinge = hingeContext(for: .stream)?.hinge ?? hingeContext(for: .appRoot)?.hinge else {
-			return .notFoldable
-		}
-		switch hinge.status {
-		case .closed:
-			return .closed
-		case .fullyOpen, .partiallyOpen:
-			return .inner
-		default:
-			return .inner
-		}
-	}
-
-	/// A phone with a hinge reported (closed or inner pose).
-	@MainActor
 	static var isFoldable: Bool {
-		guard !isPad else { return false }
-		if #available(iOS 27.1, *) {
-			switch hingeFoldState {
-			case .closed, .inner: return true
-			case .unknown, .notFoldable: return false
-			}
-		}
-		return false
+		!isPad && (knownFoldables.contains(modelIdentifier) || UserDefaults.standard.bool(forKey: seenInnerScreenKey))
 	}
 
-	@MainActor
-	static func displayScale(in scene: UIWindowScene? = nil) -> CGFloat {
-		let scene = scene ?? currentScene()
-		return scene?.traitCollection.displayScale ?? UITraitCollection.current.displayScale
+	static var nativeScale: CGFloat {
+		(UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.nativeScale ?? UIScreen.main.nativeScale
 	}
 
-	/// True when streaming on the inner display (fully or partially open).
-	@MainActor
-	static func isInnerScreen(in scene: UIWindowScene? = nil) -> Bool {
-		guard !isPad else { return true }
-		if #available(iOS 27.1, *) {
-			return hingeFoldState == .inner
-		}
-		return true
+	static func isInnerScreen(_ size: CGSize) -> Bool {
+		min(size.width, size.height) * nativeScale >= innerScreenMinShortSidePixels
 	}
 
-	/// True only after a confirmed `.closed` hinge status (outer display).
-	@MainActor
+	/// True on a foldable that's currently showing on its outer screen.
 	static func isFolded(_ size: CGSize) -> Bool {
-		guard !isPad else { return false }
-		if #available(iOS 27.1, *) {
-			return hingeFoldState == .closed
-		}
-		return false
+		isFoldable && !isInnerScreen(size)
 	}
 
-	@MainActor
-	static func noteWindowSize(_ size: CGSize, scene: UIWindowScene? = nil) {
-		let scene = scene ?? currentScene()
-		log.notice(
-			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, scale \(displayScale(in: scene), privacy: .public), foldable \(isFoldable, privacy: .public), folded \(isFolded(size), privacy: .public)"
-		)
-	}
-
-	/// Hinge status string for diagnostics, or nil when hinge APIs are unavailable.
-	@MainActor
-	static var hingeStatusDescription: String? {
-		if #available(iOS 27.1, *) {
-			switch hingeFoldState {
-			case .unknown: return "unknown"
-			case .notFoldable: return "unavailable"
-			case .closed: return "closed"
-			case .inner:
-				guard let hinge = (storedHingeContext as? DeviceHingeContext)?.hinge else { return "inner" }
-				switch hinge.status {
-				case .fullyOpen: return "fullyOpen"
-				case .partiallyOpen: return "partiallyOpen"
-				default: return "inner"
-				}
-			}
+	static func noteWindowSize(_ size: CGSize) {
+		let inner = isInnerScreen(size)
+		log.notice("Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt at \(nativeScale, privacy: .public)x: foldable \(isFoldable, privacy: .public), inner screen \(inner, privacy: .public)")
+		if inner, !isPad, !UserDefaults.standard.bool(forKey: seenInnerScreenKey) {
+			UserDefaults.standard.set(true, forKey: seenInnerScreenKey)
 		}
-		return nil
 	}
 }

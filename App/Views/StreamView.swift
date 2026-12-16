@@ -9,7 +9,8 @@ struct StreamView: View {
 	@Environment(GameSettingsStore.self) private var gameSettings
 	@Environment(GFNAccountStore.self) private var accounts
 	@Environment(BitrateMemory.self) private var bitrateMemory
-	@State private var streamSceneActive = true
+	@Environment(\.dismiss) private var dismiss
+	@Environment(\.scenePhase) private var scenePhase
 	@State private var session: StreamSession?
 	@State private var showMenu = false
 	@State private var showMenuButton = false
@@ -78,7 +79,7 @@ struct StreamView: View {
 
 	private var acceptsScreenInput: Bool {
 		guard let session else { return false }
-		return session.state == .streaming && !folded && !portrait && streamSceneActive && !showMenu
+		return session.state == .streaming && !folded && !portrait && scenePhase == .active && !showMenu
 	}
 
 	private var showsVirtualControls: Bool { acceptsScreenInput && wantsVirtualControls }
@@ -99,21 +100,10 @@ struct StreamView: View {
 			refreshControllerPresence()
 		}
 		.onDisappear(perform: stop)
-		.onReceive(NotificationCenter.default.publisher(for: .sceneInterfaceOrientationDidChange)) { _ in
-			// Landscape ↔ landscape keeps the same window size; geometry carries the new orientation.
-			update()
-		}
-		.onReceive(NotificationCenter.default.publisher(for: .deviceFoldStateDidChange)) { _ in
-			update()
-		}
-		.background {
-			Group {
-				if #available(iOS 26, *) {
-					Color.clear.frame(width: 0, height: 0)
-				} else {
-					StreamSceneOrientationBridge()
-				}
-			}
+		.onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+			// A flip between the two landscapes keeps the same window size, so pick
+			// up iOS's new orientation (for controller motion) once it has rotated
+			DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { update() }
 		}
 		.onReceive(NotificationCenter.default.publisher(for: .GCControllerDidConnect)) { _ in refreshControllerPresence() }
 		.onReceive(NotificationCenter.default.publisher(for: .GCControllerDidDisconnect)) { _ in refreshControllerPresence() }
@@ -135,16 +125,8 @@ struct StreamView: View {
 			if hot, settings.fps > 30 { flashHeatWarning() }
 		}
 		.onChange(of: settings) { _, new in session?.apply(new) }
-		.onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { notification in
-			guard matchesStreamScene(notification) else { return }
-			streamSceneActive = false
-			session?.setPaused(true)
-		}
-		.onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { notification in
-			guard matchesStreamScene(notification) else { return }
-			streamSceneActive = true
-			refreshControllerPresence()
-			update()
+		.onChange(of: scenePhase) { _, phase in
+			if phase == .active { refreshControllerPresence() } else { session?.setPaused(true) }
 		}
 		.sheet(isPresented: $showMenu) { menu }
 		.alert("Use Home as the Xbox button?", isPresented: $showHomeButtonPrompt) {
@@ -285,7 +267,7 @@ struct StreamView: View {
 	private var controllerChoices: some View {
 		Button("Use virtual controls") { continueWithoutPhysicalController(.auto) }.buttonStyle(.borderedProminent)
 		Button("Start without controls") { continueWithoutPhysicalController(.never) }.buttonStyle(.bordered)
-		Button("Cancel", role: .cancel) { endStream() }.buttonStyle(.bordered)
+		Button("Cancel", role: .cancel) { dismiss() }.buttonStyle(.bordered)
 	}
 
 	private func continueWithoutPhysicalController(_ mode: VirtualControlsMode) {
@@ -296,20 +278,6 @@ struct StreamView: View {
 
 	// MARK: - Lifecycle
 
-	private func matchesStreamScene(_ notification: Notification) -> Bool {
-		guard let scene = notification.object as? UIScene else { return false }
-		guard let windowScene = scene as? UIWindowScene else { return false }
-		guard let streamScene = AppDelegate.streamOrientationLockHost?.lockHost.view.window?.windowScene else {
-			return windowScene === DeviceLayout.currentScene()
-		}
-		return windowScene === streamScene
-	}
-
-	private func endStream() {
-		StreamSessionPresenter.dismissIfPresented()
-		NotificationCenter.default.post(name: .streamSessionEndRequested, object: nil)
-	}
-
 	private func refreshControllerPresence() {
 		hasController = ControllerInput.hasSupportedController
 		if hasController { autoShowsControls = false }
@@ -318,11 +286,7 @@ struct StreamView: View {
 
 	/// Used to map controller motion to the screen
 	private var interfaceOrientation: UIInterfaceOrientation? {
-		guard let scene = DeviceLayout.currentScene() else { return nil }
-		if #available(iOS 26.0, *) {
-			return scene.effectiveGeometry.interfaceOrientation
-		}
-		return scene.interfaceOrientation
+		(UIApplication.shared.connectedScenes.first as? UIWindowScene)?.interfaceOrientation
 	}
 
 	private func startSession() {
@@ -356,8 +320,8 @@ struct StreamView: View {
 	/// iPhones play in landscape, while an iPad plays in any window shape.
 	private func updateFolded(_ size: CGSize) {
 		guard size.width > 0, size.height > 0 else { return }
-		windowSize = size
 		AppDelegate.windowSizeChanged(size)
+		windowSize = size
 		update()
 	}
 
@@ -369,10 +333,10 @@ struct StreamView: View {
 		portrait = !isFolded && !DeviceLayout.isPad && size.height > size.width
 		let canPlay = !isFolded && !portrait
 		guard session != nil else {
-			if canPlay && !needsController && streamSceneActive { startSession() }
+			if canPlay && !needsController && scenePhase == .active { startSession() }
 			return
 		}
-		session?.setPaused(!canPlay || !streamSceneActive)
+		session?.setPaused(!canPlay || scenePhase != .active)
 		if let orientation = interfaceOrientation {
 			session?.input.interfaceOrientation = orientation
 		}
@@ -632,7 +596,7 @@ struct StreamView: View {
 			statusCard {
 				ProgressView().controlSize(.large)
 				Text("Connecting to \(game.title)…").font(.headline)
-				Button("Cancel") { endStream() }.buttonStyle(.bordered)
+				Button("Cancel") { dismiss() }.buttonStyle(.bordered)
 			}
 		case .streaming:
 			if session.settings.statsMode != .off && !(showSettingsHint && !showMenuButton) {
@@ -645,7 +609,7 @@ struct StreamView: View {
 				ProgressView().controlSize(.large)
 				Text("Connection lost. Reconnecting…").font(.headline)
 				Text("Attempt \(attempt) of \(StreamSession.maxReconnectAttempts)").foregroundStyle(.secondary)
-				Button("Quit") { endStream() }.buttonStyle(.bordered)
+				Button("Quit") { dismiss() }.buttonStyle(.bordered)
 			}
 		case .ended(let error):
 			statusCard {
@@ -656,7 +620,7 @@ struct StreamView: View {
 					Text("Session ended").font(.headline)
 				}
 				HStack {
-					Button("Close") { endStream() }.buttonStyle(.bordered)
+					Button("Close") { dismiss() }.buttonStyle(.bordered)
 					if session.canReconnect {
 						Button("Reconnect") { session.reconnect() }.buttonStyle(.borderedProminent)
 					} else {
@@ -674,7 +638,7 @@ struct StreamView: View {
 			statusCard {
 				ProgressView().controlSize(.large)
 				Text("Starting \(game.title)…").font(.headline)
-				Button("Cancel") { endStream() }.buttonStyle(.bordered)
+				Button("Cancel") { dismiss() }.buttonStyle(.bordered)
 			}
 		case .queued(let position):
 			statusCard {
@@ -683,13 +647,13 @@ struct StreamView: View {
 				Text("Position \(position)").font(.title.bold()).monospacedDigit()
 				Text("\(game.title) starts when a rig is free. You can leave this screen open.")
 					.foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 380)
-				Button("Leave queue") { endStream() }.buttonStyle(.bordered)
+				Button("Leave queue") { dismiss() }.buttonStyle(.bordered)
 			}
 		case .settingUp, .ready:
 			statusCard {
 				ProgressView().controlSize(.large)
 				Text("Setting up \(game.title)…").font(.headline)
-				Button("Cancel") { endStream() }.buttonStyle(.bordered)
+				Button("Cancel") { dismiss() }.buttonStyle(.bordered)
 			}
 		case .sessionLimit(let others):
 			statusCard {
@@ -699,7 +663,7 @@ struct StreamView: View {
 				Text("\(names) is still running on your account. End it to play \(game.title)?")
 					.foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
 				HStack {
-					Button("Cancel") { endStream() }.buttonStyle(.bordered)
+					Button("Cancel") { dismiss() }.buttonStyle(.bordered)
 					Button("End it and play") { session.launch.stopOtherSessionsAndRetry() }.buttonStyle(.borderedProminent)
 				}
 			}
@@ -708,7 +672,7 @@ struct StreamView: View {
 				Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.yellow)
 				Text(message).multilineTextAlignment(.center).frame(maxWidth: 420)
 				HStack {
-					Button("Close") { endStream() }.buttonStyle(.bordered)
+					Button("Close") { dismiss() }.buttonStyle(.bordered)
 					Button("Try again") { session.playAgain() }.buttonStyle(.borderedProminent)
 				}
 			}
@@ -744,7 +708,7 @@ struct StreamView: View {
 				Image(systemName: "rotate.right").font(.largeTitle)
 				Text("Turn your phone sideways").font(.title2.bold())
 				Text("Turn to landscape to play.").foregroundStyle(.secondary)
-				Button(session == nil ? "Cancel" : "Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+				Button(session == nil ? "Cancel" : "Quit") { dismiss() }.buttonStyle(.bordered).padding(.top, 8)
 			}
 		}
 	}
@@ -757,11 +721,11 @@ struct StreamView: View {
 				if session == nil {
 					Text("Open your phone to play").font(.title2.bold())
 					Text("\(game.title) starts as soon as you unfold.").foregroundStyle(.secondary)
-					Button("Cancel") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+					Button("Cancel") { dismiss() }.buttonStyle(.bordered).padding(.top, 8)
 				} else {
 					Text("Paused").font(.title2.bold())
 					Text("Unfold to keep playing.").foregroundStyle(.secondary)
-					Button("Quit") { endStream() }.buttonStyle(.bordered).padding(.top, 8)
+					Button("Quit") { dismiss() }.buttonStyle(.bordered).padding(.top, 8)
 				}
 			}
 		}
@@ -773,7 +737,7 @@ struct StreamView: View {
 
 	private func quit() {
 		showMenu = false
-		endStream()
+		dismiss()
 	}
 
 	private var menuRows: [GamepadRow] {

@@ -211,7 +211,9 @@ struct StreamView: View {
 					onCornerTap: revealMenuButton,
 					onLeftCornerTap: revealGuideButton,
 					onHalfFoldControlsMinY: { y in
-						if halfFoldControlsMinY != y { halfFoldControlsMinY = y }
+						Task { @MainActor in
+							if halfFoldControlsMinY != y { halfFoldControlsMinY = y }
+						}
 					}
 				)
 				.ignoresSafeArea()

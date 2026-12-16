@@ -927,6 +927,7 @@ final class StreamMetalView: UIView {
 	private var deliveredHalfFold = false
 	private var deliveredControlsMinY: CGFloat?
 	private var lastLaptopLog: String?
+	private var hingeStatusObserver: NSObjectProtocol?
 	var videoAspectForLetterbox: CGFloat? {
 		didSet { if videoAspectForLetterbox != oldValue { setNeedsLayout() } }
 	}
@@ -964,8 +965,18 @@ final class StreamMetalView: UIView {
 		layer.addSublayer(metalLayer)
 		addSubview(controls)
 		renderer.attach(metalLayer)
+		hingeStatusObserver = NotificationCenter.default.addObserver(
+			forName: .deviceHingeStatusDidChange, object: nil, queue: .main
+		) { [weak self] _ in
+			self?.setNeedsLayout()
+		}
 	}
 
+	deinit {
+		if let hingeStatusObserver {
+			NotificationCenter.default.removeObserver(hingeStatusObserver)
+		}
+	}
 
 	@available(*, unavailable)
 	required init?(coder: NSCoder) { fatalError() }

@@ -54,6 +54,7 @@ enum DeviceLayout {
 	@MainActor
 	static func updateHingeContext(_ context: DeviceHingeContext, from source: HingeSource, streamSession: UUID? = nil) {
 		if source == .stream, streamSession != activeStreamHingeSession { return }
+		let wasPartiallyOpen = isHingePartiallyOpen
 		hingeContexts[source] = context
 		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
 
@@ -71,6 +72,10 @@ enum DeviceLayout {
 		}
 		if derivedChanged || hingeLogChanged {
 			emitWindowLogIfPossible()
+		}
+		// Flat ↔ half-fold stays `.inner`, so it does not post `.deviceFoldStateDidChange`.
+		if isHingePartiallyOpen != wasPartiallyOpen {
+			NotificationCenter.default.post(name: .deviceHingeStatusDidChange, object: nil)
 		}
 	}
 
@@ -94,6 +99,7 @@ enum DeviceLayout {
 	@MainActor
 	private static func removeHingeSource(_ source: HingeSource) {
 		guard hingeContexts[source] != nil else { return }
+		let wasPartiallyOpen = isHingePartiallyOpen
 		hingeContexts.removeValue(forKey: source)
 		storedHingeContext = hingeContexts[.stream] ?? hingeContexts[.appRoot]
 		let previousDerived = hingeFoldState
@@ -105,6 +111,9 @@ enum DeviceLayout {
 		}
 		if derivedChanged || hingeLogChanged {
 			emitWindowLogIfPossible()
+		}
+		if isHingePartiallyOpen != wasPartiallyOpen {
+			NotificationCenter.default.post(name: .deviceHingeStatusDidChange, object: nil)
 		}
 	}
 

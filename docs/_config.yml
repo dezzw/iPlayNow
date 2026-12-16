@@ -86,7 +86,7 @@ defaults:
       path: iphone-duo.md
     values:
       nav_order: 8
-      description: GeForce NOW on the iPhone Duo with iPlayNow — inner screen by default, Pause When Folded, and outer-screen play when that toggle is off.
+      description: GeForce NOW on the iPhone Duo with iPlayNow — inner screen, Pause When Folded, half-fold laptop layout, and outer-screen play when that toggle is off.
   - scope:
       path: troubleshooting.md
     values:

@@ -11,7 +11,7 @@ Everything iPlayNow does, grouped by topic. The [main README](https://github.com
 | [Connection](connection.md)                                 | Auto bitrate, Check connection, reconnecting after a dropout                                                   |
 | [Audio](audio.md)                                           | Game audio, microphone and party chat                                                                          |
 | [The stream screen](stream-screen.md)                       | Corner shortcuts, the stream menu, typing with the keyboard, screenshots, battery and heat, quitting           |
-| [iPhone Duo](iphone-duo.md)                                 | Inner and outer screens, Pause When Folded, playing on the cover                                               |
+| [iPhone Duo](iphone-duo.md)                                 | Inner and outer screens, Pause When Folded, half-fold laptop layout, playing on the cover                     |
 | [Help and troubleshooting](troubleshooting.md)              | Share diagnostics, reporting a problem, known limitations                                                      |
 | [Licences and source code](licensing.md)                    | What the AGPL means for you, Settings › About, getting the source for a version, bundled components            |
 | [Privacy policy](privacy.md)                                | What iPlayNow keeps on your device, who it talks to, permissions and diagnostics                               |

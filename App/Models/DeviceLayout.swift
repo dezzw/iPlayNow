@@ -178,6 +178,20 @@ enum DeviceLayout {
 		return false
 	}
 
+	/// True only for a confirmed `.partiallyOpen` hinge (half fold). Closed and fully open are false.
+	@MainActor
+	static var isHingePartiallyOpen: Bool {
+		guard !isPad else { return false }
+		if #available(iOS 27.1, *) {
+			guard let hinge = (storedHingeContext as? DeviceHingeContext)?.hinge else { return false }
+			switch hinge.status {
+			case .partiallyOpen: return true
+			default: return false
+			}
+		}
+		return false
+	}
+
 	/// Interface orientation for the stream / foreground scene (iOS 26+ uses effective geometry).
 	@MainActor
 	static func interfaceOrientation(in scene: UIWindowScene? = nil) -> UIInterfaceOrientation? {

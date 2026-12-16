@@ -672,7 +672,7 @@ struct StreamView: View {
 	// MARK: - Overlays
 
 	/// Centers overlay content on the full window. Horizontal padding follows
-	/// `DeviceLayout.streamHorizontalSafeInsets`; vertical keeps real top/bottom.
+	/// `DeviceLayout.streamHorizontalSafeInsets`; vertical uses the larger of top/bottom.
 	private struct StreamWindowCenteredContent<Content: View>: View {
 		var content: Content
 
@@ -684,10 +684,10 @@ struct StreamView: View {
 			GeometryReader { geo in
 				let insets = geo.safeAreaInsets
 				let sides = DeviceLayout.streamHorizontalSafeInsets(left: insets.leading, right: insets.trailing)
+				let vertical = max(insets.top, insets.bottom)
 				content
 					.frame(maxWidth: .infinity, maxHeight: .infinity)
-					.padding(.top, insets.top)
-					.padding(.bottom, insets.bottom)
+					.padding(.vertical, vertical)
 					.padding(.leading, sides.left)
 					.padding(.trailing, sides.right)
 			}

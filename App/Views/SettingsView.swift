@@ -210,8 +210,8 @@ private struct DisplaySettingsPage: View {
 		]
 		if DeviceLayout.activeScreenMaximumFramesPerSecond() > 60 { rows.append(.toggle("120hz", $settings.highRefreshDisplay)) }
 		rows.append(.toggle("framegen", $settings.frameGeneration))
-		rows.append(.toggle("pauseWhenFolded", $settings.pauseWhenFolded))
 		rows.append(.picker("stats", $settings.statsMode, StatsMode.allCases))
+		rows.append(.toggle("pauseWhenFolded", $settings.pauseWhenFolded))
 		return rows
 	}
 

@@ -276,7 +276,7 @@ enum DeviceLayout {
 		guard signature != lastWindowLogSignature else { return }
 		lastWindowLogSignature = signature
 		log.notice(
-			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, hinge \(hinge, privacy: .public), scale \(scale, privacy: .public), foldable \(isFoldable, privacy: .public), folded \(isHingeClosed, privacy: .public), \(safeAreaFragment, privacy: .public)"
+			"Window \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)pt, hinge \(hinge, privacy: .public), scale \(scale, privacy: .public), foldable \(isFoldable, privacy: .public), hingeClosed \(isHingeClosed, privacy: .public), \(safeAreaFragment, privacy: .public)"
 		)
 	}
 

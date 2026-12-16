@@ -139,7 +139,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	@available(iOS 26, *)
 	static func refreshOrientationLockPreference() {
 		updateLock()
-		notifyOrientationLockHosts()
 	}
 
 	@available(iOS 26, *)
@@ -147,7 +146,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		streamOrientationLockHost?.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
 		streamOrientationLockHost?.lockHost.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
 		var controller: UIViewController? = streamOrientationLockHost
-			?? DeviceLayout.currentScene()?.keyWindow?.rootViewController
+			?? orientationWindowScene()?.keyWindow?.rootViewController
 		while let current = controller {
 			current.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
 			controller = current.presentedViewController
@@ -180,9 +179,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	static func setStreaming(_ value: Bool) {
 		streaming = value
 		updateLock()
-		if #available(iOS 26, *) {
-			notifyOrientationLockHosts()
-		}
 	}
 
 	static func windowSizeChanged(_ size: CGSize) {
@@ -197,10 +193,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		NotificationCenter.default.post(name: .deviceFoldStateDidChange, object: nil)
 	}
 
-	static func effectiveGeometryChanged(
-		_ scene: UIWindowScene,
-		previousGeometry: UIWindowScene.Geometry
-	) {
+	static func effectiveGeometryChanged(_ scene: UIWindowScene) {
 		guard #available(iOS 26.0, *) else { return }
 		// Orientation can change without a size change (outer cover). Don't require keyWindow.
 		let window = scene.keyWindow ?? scene.windows.first
@@ -219,8 +212,8 @@ final class AppSceneDelegate: NSObject, UIWindowSceneDelegate {
 	@available(iOS 26, *)
 	func windowScene(
 		_ windowScene: UIWindowScene,
-		didUpdateEffectiveGeometry previousGeometry: UIWindowScene.Geometry
+		didUpdateEffectiveGeometry _: UIWindowScene.Geometry
 	) {
-		AppDelegate.effectiveGeometryChanged(windowScene, previousGeometry: previousGeometry)
+		AppDelegate.effectiveGeometryChanged(windowScene)
 	}
 }

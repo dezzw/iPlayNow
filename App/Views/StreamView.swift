@@ -122,6 +122,9 @@ struct StreamView: View {
 		.onReceive(NotificationCenter.default.publisher(for: .deviceFoldStateDidChange)) { _ in
 			update()
 		}
+		.onReceive(NotificationCenter.default.publisher(for: .deviceHingeStatusDidChange)) { _ in
+			update()
+		}
 		.onReceive(NotificationCenter.default.publisher(for: .streamLandscapeRequestDidChange)) { _ in
 			update()
 		}
@@ -396,6 +399,8 @@ struct StreamView: View {
 		guard !DeviceLayout.isPad else { return false }
 		// Folded + pause: the unfold overlay owns this state.
 		if hingeClosed && pauseWhenFolded { return false }
+		// Inner half-fold may be portrait so the crease is horizontal. Flat or closed stays landscape-only.
+		if !hingeClosed, DeviceLayout.isInnerScreen(), DeviceLayout.isHingePartiallyOpen { return false }
 		if let orientation = interfaceOrientation {
 			return !orientation.isLandscape
 		}
@@ -410,9 +415,11 @@ struct StreamView: View {
 		portrait = portraitBlocksPlay(size: size, hingeClosed: hingeClosed)
 		let canPlay = !folded && !portrait
 		let scene = AppDelegate.orientationWindowScene()
+		// Half-fold portrait is allowed; do not pull the interface back to landscape.
+		let halfFoldPortrait = !hingeClosed && DeviceLayout.isInnerScreen(in: scene) && DeviceLayout.isHingePartiallyOpen
 		StreamLandscapeRequest.maybeRequestLandscape(
 			scene: scene,
-			needsLandscape: portrait,
+			needsLandscape: portrait && !halfFoldPortrait,
 			menuOpen: showMenu
 		)
 		let failed = StreamLandscapeRequest.didFail

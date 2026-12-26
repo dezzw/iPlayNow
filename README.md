@@ -47,7 +47,7 @@ iPlayNow isn't on the App Store. You install the `.ipa` from [Releases](https://
 **SideStore or AltStore (recommended, gets updates):** add this source, then install iPlayNow from it:
 
 ```
-https://raw.githubusercontent.com/reefbarman/iPlayNow/main/altstore-source.json
+https://raw.githubusercontent.com/dezzw/iPlayNow/main/altstore-source.json
 ```
 
 **Sideloadly or another signer:** download `iPlayNow.ipa` from the latest release and install it as you would any other IPA.

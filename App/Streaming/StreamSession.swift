@@ -370,7 +370,7 @@ final class StreamSession {
 	}
 
 	private var screenHz: Int {
-		settings.highRefreshDisplay ? UIScreen.main.maximumFramesPerSecond : 60
+		settings.highRefreshDisplay ? DeviceLayout.activeScreenMaximumFramesPerSecond() : 60
 	}
 
 	/// The renderer decides when frame generation runs, from the game's measured frame rate:
@@ -382,11 +382,17 @@ final class StreamSession {
 			frameCapture: false, smoothing: false, screenHz: screenHz)
 	}
 
+	/// Refresh frame-generation screen rate after the stream moves between displays.
+	func noteDisplayScreenChanged() {
+		configureRenderer()
+	}
+
 	/// Plain words for why frame generation isn't running
 	private func frameGenOffReason(gameFPS: Double) -> String {
 		guard gameFPS > 0 else { return "measuring" }
-		let canDouble = gameFPS <= Double(UIScreen.main.maximumFramesPerSecond) / 2 * 1.05
-		if !settings.highRefreshDisplay, UIScreen.main.maximumFramesPerSecond > 60, canDouble {
+		let maxFPS = DeviceLayout.activeScreenMaximumFramesPerSecond()
+		let canDouble = gameFPS <= Double(maxFPS) / 2 * 1.05
+		if !settings.highRefreshDisplay, maxFPS > 60, canDouble {
 			return "turn on 120 Hz screen"
 		}
 		return "game at \(Int(gameFPS.rounded())) fps, needs \(screenHz / 2) or less"

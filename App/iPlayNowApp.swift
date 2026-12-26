@@ -9,6 +9,8 @@ extension Notification.Name {
 	static let sceneInterfaceOrientationDidChange = Notification.Name("iplaynow.sceneInterfaceOrientationDidChange")
 	/// Posted when hinge fold state or window geometry relevant to streaming changes.
 	static let deviceFoldStateDidChange = Notification.Name("iplaynow.deviceFoldStateDidChange")
+	/// Posted when an automatic landscape request fails (or its UI state must refresh).
+	static let streamLandscapeRequestDidChange = Notification.Name("iplaynow.streamLandscapeRequestDidChange")
 	/// Stream UI requested dismissal (UIKit modal presenter).
 	static let streamSessionEndRequested = Notification.Name("iplaynow.streamSessionEndRequested")
 }
@@ -86,6 +88,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		streamOrientationLockHost = host
 	}
 
+	/// The stream modal's window scene when the host is up; otherwise the foreground scene.
+	@MainActor
+	static func orientationWindowScene() -> UIWindowScene? {
+		if let scene = streamOrientationLockHost?.lockHost.viewIfLoaded?.window?.windowScene {
+			return scene
+		}
+		return DeviceLayout.currentScene()
+	}
+
 	func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
 		UIDevice.current.beginGeneratingDeviceOrientationNotifications()
 		NotificationCenter.default.addObserver(
@@ -108,7 +119,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 	private static func updateLock() {
 		guard #available(iOS 26.0, *),
-			let scene = DeviceLayout.currentScene()
+			let scene = orientationWindowScene()
 		else { return }
 		let current = scene.effectiveGeometry.interfaceOrientation
 		let innerScreen = DeviceLayout.isInnerScreen(in: scene)
@@ -130,14 +141,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	@available(iOS 26, *)
 	static func refreshOrientationLockPreference() {
 		updateLock()
-		notifyOrientationLockHosts()
 	}
 
 	@available(iOS 26, *)
 	private static func notifyOrientationLockHosts() {
 		streamOrientationLockHost?.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
 		streamOrientationLockHost?.lockHost.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
-		var controller = DeviceLayout.currentScene()?.keyWindow?.rootViewController
+		var controller: UIViewController? = streamOrientationLockHost
+			?? orientationWindowScene()?.keyWindow?.rootViewController
 		while let current = controller {
 			current.setNeedsUpdateOfPrefersInterfaceOrientationLocked()
 			controller = current.presentedViewController
@@ -170,34 +181,31 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 	static func setStreaming(_ value: Bool) {
 		streaming = value
 		updateLock()
-		if #available(iOS 26, *) {
-			notifyOrientationLockHosts()
-		}
 	}
 
 	static func windowSizeChanged(_ size: CGSize) {
 		guard size.width > 0, size.height > 0 else { return }
-		DeviceLayout.noteWindowSize(size, scene: DeviceLayout.currentScene())
+		DeviceLayout.noteWindowSize(size, scene: orientationWindowScene())
 		hingeOrGeometryChanged()
 	}
 
 	static func hingeOrGeometryChanged() {
+		StreamLandscapeRequest.noteHingeState()
 		updateLock()
 		NotificationCenter.default.post(name: .deviceFoldStateDidChange, object: nil)
 	}
 
-	static func effectiveGeometryChanged(
-		_ scene: UIWindowScene,
-		previousGeometry: UIWindowScene.Geometry
-	) {
+	static func effectiveGeometryChanged(_ scene: UIWindowScene) {
 		guard #available(iOS 26.0, *) else { return }
-		guard let size = scene.keyWindow?.bounds.size, size.width > 0, size.height > 0 else { return }
-		DeviceLayout.noteWindowSize(size, scene: scene)
-		hingeOrGeometryChanged()
-		let orientationChanged = previousGeometry.interfaceOrientation != scene.effectiveGeometry.interfaceOrientation
-		if orientationChanged {
-			NotificationCenter.default.post(name: .sceneInterfaceOrientationDidChange, object: scene)
+		// Orientation can change without a size change (outer cover). Don't require keyWindow.
+		let window = scene.keyWindow ?? scene.windows.first
+		if let size = window?.bounds.size, size.width > 0, size.height > 0 {
+			DeviceLayout.noteWindowSize(size, scene: scene)
 		}
+		StreamLandscapeRequest.noteStreamGeometry(scene: scene)
+		// StreamView already refreshes via deviceFoldStateDidChange. Pre-26 uses
+		// StreamSceneOrientationBridge → sceneInterfaceOrientationDidChange.
+		hingeOrGeometryChanged()
 	}
 }
 
@@ -206,8 +214,8 @@ final class AppSceneDelegate: NSObject, UIWindowSceneDelegate {
 	@available(iOS 26, *)
 	func windowScene(
 		_ windowScene: UIWindowScene,
-		didUpdateEffectiveGeometry previousGeometry: UIWindowScene.Geometry
+		didUpdateEffectiveGeometry _: UIWindowScene.Geometry
 	) {
-		AppDelegate.effectiveGeometryChanged(windowScene, previousGeometry: previousGeometry)
+		AppDelegate.effectiveGeometryChanged(windowScene)
 	}
 }

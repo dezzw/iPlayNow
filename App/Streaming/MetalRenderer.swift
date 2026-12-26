@@ -317,10 +317,13 @@ final class MetalRenderer {
 	}
 
 	func setDrawableSize(_ size: CGSize) {
-		lock.withLock {
+		// Update `drawableSize` under the lock, but set the layer property outside it:
+		// `setDrawableSize:` can synchronously run presented handlers that take `lock` again.
+		let layerToUpdate = lock.withLock { () -> CAMetalLayer? in
 			drawableSize = size
-			layer?.drawableSize = size
+			return layer
 		}
+		layerToUpdate?.drawableSize = size
 	}
 
 	private func applyOutputMode(to layer: CAMetalLayer) {
@@ -921,6 +924,7 @@ final class StreamMetalView: UIView {
 		didSet { if highRefresh != oldValue { updateDisplayLink() } }
 	}
 	private var displayLink: CADisplayLink?
+	private weak var displayLinkScreen: UIScreen?
 
 	init(renderer: MetalRenderer) {
 		self.renderer = renderer
@@ -942,6 +946,7 @@ final class StreamMetalView: UIView {
 	override func didMoveToWindow() {
 		super.didMoveToWindow()
 		if window == nil { resetTouches() }
+		displayLinkScreen = window?.screen
 		updateDisplayLink()
 	}
 
@@ -969,17 +974,24 @@ final class StreamMetalView: UIView {
 
 	override func layoutSubviews() {
 		super.layoutSubviews()
+		let screen = window?.screen
+		if screen !== displayLinkScreen {
+			displayLinkScreen = screen
+			updateDisplayLink()
+		}
 		// Native scale: render at the panel's real resolution, not the UIKit point scale
 		let scale = window?.screen.nativeScale ?? UIScreen.main.nativeScale
 		contentScaleFactor = scale
+		let content = layoutContentSize()
 		CATransaction.begin()
 		CATransaction.setDisableActions(true)
-		metalLayer.frame = bounds
+		// Match layer frame to drawable aspect when cover bounds are still portrait-sized.
+		metalLayer.frame = layerFrame(for: content)
 		metalLayer.contentsScale = scale
-		let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+		let size = CGSize(width: (content.width * scale).rounded(), height: (content.height * scale).rounded())
 		renderer.setDrawableSize(size)
 		CATransaction.commit()
-		let area = bounds.inset(by: safeAreaInsets)
+		let area = controlLayoutArea()
 		let buttonY = bottomSystemButtonY(in: area)
 		if controls.frame != bounds || controlsArea != area || systemButtonY != buttonY {
 			resetTouches()
@@ -990,16 +1002,50 @@ final class StreamMetalView: UIView {
 		}
 	}
 
+	private func layoutContentSize() -> CGSize {
+		DeviceLayout.layoutSizeMatchingOrientation(
+			bounds.size,
+			landscape: DeviceLayout.isLandscape(in: window?.windowScene)
+		)
+	}
+
+	private func layerFrame(for content: CGSize) -> CGRect {
+		guard content.width > 0, content.height > 0,
+			abs(content.width - bounds.width) > 0.5 || abs(content.height - bounds.height) > 0.5
+		else {
+			return bounds
+		}
+		return CGRect(
+			x: bounds.midX - content.width / 2,
+			y: bounds.midY - content.height / 2,
+			width: content.width,
+			height: content.height
+		)
+	}
+
+	/// Horizontal insets from `DeviceLayout.streamHorizontalSafeInsets`; vertical uses real top/bottom.
+	private func controlLayoutArea() -> CGRect {
+		let insets = safeAreaInsets
+		let sides = DeviceLayout.streamHorizontalSafeInsets(left: insets.left, right: insets.right)
+		return bounds.inset(by: UIEdgeInsets(top: insets.top, left: sides.left, bottom: insets.bottom, right: sides.right))
+	}
+
 	private func bottomSystemButtonY(in safeArea: CGRect) -> CGFloat {
 		let halfHeight = VirtualControlsOverlay.systemButtonHeight / 2
 		if let aspect = videoAspectForLetterbox, aspect > 0 {
-			let videoBottom = bounds.midY + bounds.width / aspect / 2
+			// Match pictureRect so View/Menu sit in the letterbox under the picture.
+			let layout = layoutContentSize()
+			var height = layout.width / aspect
+			if height > layout.height {
+				height = layout.height
+			}
+			let videoBottom = bounds.midY + height / 2
 			let firstCentreInBar = videoBottom + halfHeight + 4
-			// The stream hides the system overlays. Let these two buttons extend below
-			// the safe area if needed, but leave a gap at the bottom gesture edge.
+			// Stream hides system overlays; allow the bar below the safe area but keep a gesture gap.
 			let lastCentreInBar = bounds.maxY - halfHeight - 12
 			if firstCentreInBar <= lastCentreInBar {
-				let preferredCentre = (videoBottom + safeArea.maxY) / 2
+				// Optical centre of the full letterbox (video bottom → screen bottom).
+				let preferredCentre = (videoBottom + bounds.maxY) / 2
 				return min(max(preferredCentre, firstCentreInBar), lastCentreInBar)
 			}
 		}
@@ -1039,10 +1085,11 @@ final class StreamMetalView: UIView {
 
 	/// Where the renderer draws the picture: centred, fitted or filling
 	private var pictureRect: CGRect {
+		let layout = layoutContentSize()
 		let aspect = videoAspect > 0 ? videoAspect : 16.0 / 9.0
-		var width = bounds.width, height = bounds.width / aspect
-		if fillsView ? height < bounds.height : height > bounds.height {
-			height = bounds.height
+		var width = layout.width, height = layout.width / aspect
+		if fillsView ? height < layout.height : height > layout.height {
+			height = layout.height
 			width = height * aspect
 		}
 		return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)

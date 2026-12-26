@@ -89,6 +89,7 @@ final class StreamSession {
 	@ObservationIgnored private var controllerKind: PhysicalControllerKind = .none
 	/// Whether the on-screen controls are visible. The PlayStation virtual layout reports as DualSense only then.
 	@ObservationIgnored var virtualControlsVisible = false
+	@ObservationIgnored private var lastLoggedInputRoute: NVSTInputRoute?
 	@ObservationIgnored private var guideRelease: DispatchWorkItem?
 	@ObservationIgnored private var gyroStick = GyroStick()
 	/// Where gyro aiming is pushing the right stick, on top of the sticks themselves
@@ -460,7 +461,12 @@ final class StreamSession {
 	private func sendPad() {
 		guard let stream else { return }
 		guard !inputHeld else {
-			stream.send(NVSTGamepad(), route: inputRoute())
+			let route = inputRoute()
+			if lastLoggedInputRoute != route {
+				log.notice("input route chosen \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public)")
+				lastLoggedInputRoute = route
+			}
+			stream.send(NVSTGamepad(), route: route)
 			return
 		}
 		var pad = physicalPad
@@ -474,7 +480,12 @@ final class StreamSession {
 			pad.rightX = Int16(clamping: Int(pad.rightX) + Int((gyroStickPosition.x * 32767).rounded()))
 			pad.rightY = Int16(clamping: Int(pad.rightY) + Int((gyroStickPosition.y * 32767).rounded()))
 		}
-		stream.send(pad, route: inputRoute())
+		let route = inputRoute()
+		if lastLoggedInputRoute != route {
+			log.notice("input route chosen \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public)")
+			lastLoggedInputRoute = route
+		}
+		stream.send(pad, route: route)
 	}
 
 	/// Physical PlayStation pads use HID. A physical Xbox, Backbone, MFi or unknown pad stays on XInput

@@ -151,6 +151,7 @@ final class ControllerInput {
 		controller = next
 		controllerName = next?.vendorName
 		kind = PhysicalControllerKind(next)
+		log.notice("controller kind \(String(describing: self.kind), privacy: .public) category=\(next?.productCategory ?? "none", privacy: .public)")
 		onKind?(kind)
 		lastControllerMotion = nil
 		calibration.withLock { $0.reset() }

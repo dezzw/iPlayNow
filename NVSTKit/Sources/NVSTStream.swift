@@ -146,6 +146,9 @@ public final class NVSTStream: @unchecked Sendable {
 		var rumbleGeneration: UInt64 = 0
 		/// Mic audio reaches the rig only while this is on. Survives a bundle change.
 		var microphoneLive = false
+		var requestedRoute = NVSTInputRoute.xinput
+		var hidCapability: NvstHidPassthrough.SeatCapability?
+		var lastPlayedRumble = "none"
 	}
 	private let state = OSAllocatedUnfairLock(initialState: State())
 	private let audio = NVSTAudioRing(capacityFrames: 48_000 * 150 / 1000)
@@ -153,6 +156,8 @@ public final class NVSTStream: @unchecked Sendable {
 	private let audioQueue = DispatchQueue(label: "dev.reefbarman.iplaynow.nvst.audio", qos: .userInteractive)
 	private let rumbleQueue = DispatchQueue(label: "dev.reefbarman.iplaynow.nvst.rumble")
 	private var audioTimer: DispatchSourceTimer?
+	/// Diagnostic only. Does not choose which rumble plays.
+	private let rumbleLog = Logger(subsystem: "iplaynow", category: "rumble-diag")
 
 	public init(config: NVSTStreamConfig) {
 		self.config = config
@@ -204,7 +209,22 @@ public final class NVSTStream: @unchecked Sendable {
 
 	/// Any thread. `route` chooses XInput or a PlayStation HID report for this sample.
 	public func send(_ pad: NVSTGamepad, route: NVSTInputRoute) {
+		state.withLock { $0.requestedRoute = route }
 		input.send(pad, route: route)
+	}
+
+	private func routeSummary() -> String {
+		let snapshot = state.withLock { ($0.requestedRoute, $0.hidCapability) }
+		let fellBack = Self.fellBackToXInput(route: snapshot.0, capability: snapshot.1)
+		return "requested=\(snapshot.0) fellBackToXInput=\(fellBack) mask=\(snapshot.1.map { String($0.raw, radix: 16) } ?? "none")"
+	}
+
+	private static func fellBackToXInput(route: NVSTInputRoute, capability: NvstHidPassthrough.SeatCapability?) -> Bool {
+		switch route {
+		case .xinput: return false
+		case .dualShock4: return capability?.supportsDualShock4 != true
+		case .dualSense: return capability?.supportsDualSense != true
+		}
 	}
 
 	/// Any thread. An absolute pointer position, `x`/`y` within a `width`×`height` space covering
@@ -303,6 +323,8 @@ public final class NVSTStream: @unchecked Sendable {
 				self?.input.activate(bundle: bundle, clock: clock)
 			},
 			prepareHid: { [weak self] capability in
+				self?.state.withLock { $0.hidCapability = capability }
+				self?.rumbleLog.notice("hid capability mask=\(capability.map { String($0.raw, radix: 16) } ?? "none", privacy: .public) ds4=\(capability?.supportsDualShock4 ?? false, privacy: .public) ds5=\(capability?.supportsDualSense ?? false, privacy: .public)")
 				self?.input.setCapability(capability)
 				return self?.input.descriptorBitmap() ?? NvstGamepadPacket.connectedBitmap
 			},
@@ -334,12 +356,16 @@ public final class NVSTStream: @unchecked Sendable {
 			return state.rumbleGeneration
 		}
 		guard let generation else { return }
+		state.withLock { $0.lastPlayedRumble = "haptic-0x010b" }
+		rumbleLog.notice("rumble played source=haptic-0x010b low=\(low, privacy: .public) high=\(high, privacy: .public) generation=\(generation, privacy: .public) lastPlayed=\(self.state.withLock { $0.lastPlayedRumble }, privacy: .public) route=\(self.routeSummary(), privacy: .public)")
 		onRumble?(low, high)
 		// A pulse holds the motors for its duration; a state record holds until the next record.
 		guard event.durationMilliseconds != nil, !event.isSilent else { return }
 		let delay = DispatchTimeInterval.milliseconds(Int(event.effectiveDurationMilliseconds))
 		rumbleQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
 			guard let self, self.state.withLock({ $0.rumbleGeneration == generation }) else { return }
+			self.state.withLock { $0.lastPlayedRumble = "pulse-stop" }
+			self.rumbleLog.notice("rumble played source=pulse-stop low=0 high=0 generation=\(generation, privacy: .public) route=\(self.routeSummary(), privacy: .public)")
 			self.onRumble?(0, 0)
 		}
 	}
@@ -477,6 +503,8 @@ final class NVSTInputGate: @unchecked Sendable {
 	private var latest = NVSTGamepad()
 	private var route = NVSTInputRoute.xinput
 	private var capability: NvstHidPassthrough.SeatCapability?
+	private let routeLog = Logger(subsystem: "iplaynow", category: "rumble-diag")
+	private var lastLoggedRoute: String?
 	private var sequence: UInt16 = 0
 	private var hidSequence: UInt16 = 0
 	private var hidCounter: UInt8 = 0
@@ -552,13 +580,21 @@ final class NVSTInputGate: @unchecked Sendable {
 	private func transmit() {
 		guard let bundle, let clock else { return }
 		let hid = resolvedHidRoute()
+		let fellBack = route != .xinput && hid == nil
+		let routeLine = "requested=\(route) resolved=\(hid.map(String.init(describing:)) ?? "xinput") fellBackToXInput=\(fellBack) mask=\(capability.map { String($0.raw, radix: 16) } ?? "none")"
+		if lastLoggedRoute != routeLine {
+			routeLog.notice("input route \(routeLine, privacy: .public)")
+			lastLoggedRoute = routeLine
+		}
 		let bitmap = hid == nil ? NvstGamepadPacket.connectedBitmap : NvstGamepadPacket.xinputBitmap(for: [])
 		if announcedBitmap != bitmap {
+			routeLog.notice("descriptor bitmap \(self.announcedBitmap.map { String($0, radix: 16) } ?? "none", privacy: .public) -> \(String(bitmap, radix: 16), privacy: .public)")
 			_ = bundle.sendControl(NvstInputActivation.deviceDescriptor(
 				timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: bitmap))
 			announcedBitmap = bitmap
 		}
 		if attachedHid != hid {
+			routeLog.notice("hid registration \(self.attachedHid.map(String.init(describing:)) ?? "none", privacy: .public) -> \(hid.map(String.init(describing:)) ?? "none", privacy: .public)")
 			detachHid()
 			if let hid { attachHid(hid) }
 			attachedHid = hid
@@ -754,7 +790,12 @@ actor NVSTRunner {
 			let haptics = events.haptics
 			nativeBundle.onHapticEvents = { events in haptics(events) }
 			nativeBundle.onHidOutput = { [weak self] report in
-				guard let rumble = NvstHidPassthrough.rumble(from: report) else { return }
+				guard let rumble = NvstHidPassthrough.rumble(from: report) else {
+					self?.rumbleLog.notice("hid output did not play rumble deviceId=\(report.deviceId, privacy: .public) reportType=\(report.reportType, privacy: .public) length=\(report.data.count, privacy: .public)")
+					return
+				}
+				self?.state.withLock { $0.lastPlayedRumble = "hid-output" }
+				self?.rumbleLog.notice("rumble played source=hid-output low=\(rumble.low, privacy: .public) high=\(rumble.high, privacy: .public) route=\(self?.routeSummary() ?? "unknown", privacy: .public)")
 				self?.onRumble?(rumble.low, rumble.high)
 			}
 			// Only when the rig offered mic carriage on the bundle, or ANNOUNCE would claim one it never asked for.

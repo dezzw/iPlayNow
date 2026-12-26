@@ -1,5 +1,6 @@
 import AudioToolbox
 import Foundation
+import os
 
 /// The bundle the native transport runs on: DTLS, SCTP and audio, with no peer-library types in it.
 ///
@@ -144,6 +145,15 @@ public final class NvstNativeBundle: @unchecked Sendable {
     private var isClosed = false
     private var lastChannelOpenError: String?
     private var hasLoggedChannelOpens = false
+    /// iPlayNow: diagnostic arrival tracking. Not read by rumble or input routing.
+    private let rumbleLog = Logger(subsystem: "iplaynow", category: "rumble-diag")
+    private var inboundMessageId: UInt64 = 0
+    private var inboundArrivalNs: UInt64 = 0
+    private var inboundStream: UInt16 = 0
+    private var lastHapticMessageId: UInt64?
+    private var lastHapticArrivalNs: UInt64?
+    private var lastHidMessageId: UInt64?
+    private var lastHidArrivalNs: UInt64?
     private struct ControlStat { var sent: UInt32 = 0; var failed: UInt32 = 0; var bytes: UInt64 = 0 }
     private let controlStatsLock = NSLock()
     private var controlStats: [UInt16: ControlStat] = [:]
@@ -491,6 +501,12 @@ public final class NvstNativeBundle: @unchecked Sendable {
     // MARK: - Inbound
 
     private func handleInbound(_ message: NvstSctpAssociation.InboundMessage) {
+        // iPlayNow: one inbound SCTP message can carry both rumble paths. Record the message
+        // before dispatch so the logs can say whether they arrived together. This does not
+        // change which callback runs.
+        inboundMessageId &+= 1
+        inboundArrivalNs = DispatchTime.now().uptimeNanoseconds
+        inboundStream = message.streamID
         if let version = NvstRemoteInput.protocolVersion(in: message.payload), inputProtocolVersion == nil {
             inputProtocolVersion = version
             logger?("NVST native bundle input protocol version \(version)")
@@ -512,13 +528,25 @@ public final class NvstNativeBundle: @unchecked Sendable {
             return
         }
         if let haptics = NvstHapticEvent.parse(command) {
+            // iPlayNow: log arrival only. Playback stays in the existing haptic callback.
+            logRumbleArrival(kind: "haptic-0x010b", detail: haptics.map(\.summary).joined(separator: ";"))
             if !haptics.isEmpty { onHapticEvents?(haptics) }
             return
         }
         // iPlayNow: HID output shares command 0x206 with other remote-input events.
         if let hid = NvstHidPassthrough.parseOutputReport(command) {
+            let reportId = hid.data.first.map { String(format: "0x%02x", $0) } ?? "none"
+            logRumbleArrival(kind: "hid-output", detail: "deviceId=\(hid.deviceId) reportType=\(hid.reportType) reportId=\(reportId) length=\(hid.data.count)")
             onHidOutput?(hid)
             return
+        }
+        // iPlayNow: a 0x206 payload that starts as a HID event but does not parse is logged and
+        // then left on the existing fall-through path.
+        if command.code == .remoteInput, command.payload.count >= 4 {
+            var reader = NvstByteReader(command.payload)
+            if let type = try? reader.u32LE(), type == NvstHidPassthrough.Report.eventType {
+                rumbleLog.notice("hid output unparsed length=\(command.payload.count, privacy: .public) message=\(self.inboundMessageId, privacy: .public)")
+            }
         }
         if let hdrMode = NvstHdrModeNotification.parse(command) {
             onHdrMode?(hdrMode)
@@ -533,6 +561,35 @@ public final class NvstNativeBundle: @unchecked Sendable {
         }
         guard let cursor = NvstRemoteCursor.from(command) else { return }
         onRemoteCursor?(cursor)
+    }
+
+    /// iPlayNow: records when a rumble source arrived and how it lines up with the other source.
+    /// The time difference is logged only. It is not used to choose which rumble plays.
+    private func logRumbleArrival(kind: String, detail: String) {
+        let otherId: UInt64?
+        let otherNs: UInt64?
+        if kind == "haptic-0x010b" {
+            otherId = lastHidMessageId
+            otherNs = lastHidArrivalNs
+            lastHapticMessageId = inboundMessageId
+            lastHapticArrivalNs = inboundArrivalNs
+        } else {
+            otherId = lastHapticMessageId
+            otherNs = lastHapticArrivalNs
+            lastHidMessageId = inboundMessageId
+            lastHidArrivalNs = inboundArrivalNs
+        }
+        let sameMessage: String
+        let delta: String
+        if let otherId, let otherNs {
+            sameMessage = otherId == inboundMessageId ? "yes" : "no"
+            let diff = inboundArrivalNs >= otherNs ? inboundArrivalNs - otherNs : otherNs - inboundArrivalNs
+            delta = "\(diff)ns"
+        } else {
+            sameMessage = "unknown"
+            delta = "none"
+        }
+        rumbleLog.notice("rumble arrival kind=\(kind, privacy: .public) t=\(self.inboundArrivalNs, privacy: .public)ns message=\(self.inboundMessageId, privacy: .public) stream=\(self.inboundStream, privacy: .public) sameMessageAsOther=\(sameMessage, privacy: .public) deltaFromOther=\(delta, privacy: .public) \(detail, privacy: .public)")
     }
 
     private func handleChannelOpened(_ stream: UInt16) {

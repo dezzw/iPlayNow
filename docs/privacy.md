@@ -41,6 +41,6 @@ iPlayNow doesn't knowingly collect data from anyone, including children, because
 
 ## Changes and contact
 
-If this policy changes, the updated version will be published on this page, and its history is in the [GitHub repository](https://github.com/reefbarman/iPlayNow/commits/main/docs/privacy.md). For questions, open an [issue on GitHub](https://github.com/reefbarman/iPlayNow/issues).
+If this policy changes, the updated version will be published on this page, and its history is in the [GitHub repository](https://github.com/dezzw/iPlayNow/commits/main/docs/privacy.md). For questions, open an [issue on GitHub](https://github.com/dezzw/iPlayNow/issues).
 
 iPlayNow is not affiliated with or endorsed by NVIDIA.

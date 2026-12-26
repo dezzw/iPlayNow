@@ -24,7 +24,7 @@ When creating a release:
    ### Notes
    - Migrations, changed defaults, device requirements or anything users should know. Omit if empty.
 
-   **Full Changelog**: https://github.com/reefbarman/iPlayNow/compare/vPREV...vX.Y.Z
+   **Full Changelog**: https://github.com/dezzw/iPlayNow/compare/vPREV...vX.Y.Z
    ```
 
    For the first release, leave out the Full Changelog link and describe what the app does.

@@ -9,7 +9,7 @@ title: GeForce NOW for iPhone and iPad
   <p class="hero-lead">iPlayNow is a free, open-source GeForce NOW player. Sign in, pick a game you own and play it streamed natively with hardware decoding and Metal, rather than through a web page. Tuned for the iPhone Duo, and works on any iPhone or iPad running iOS 17 or later.</p>
   <div class="hero-actions">
     <a class="btn btn-primary fs-5" href="#install">Install iPlayNow</a>
-    <a class="btn fs-5" href="https://github.com/reefbarman/iPlayNow">View on GitHub</a>
+    <a class="btn fs-5" href="https://github.com/dezzw/iPlayNow">View on GitHub</a>
   </div>
 </div>
 
@@ -57,10 +57,10 @@ iPlayNow isn't on the App Store. You sideload it with your own Apple ID, and a f
 **SideStore or AltStore (recommended, gets updates):** add this source, then install iPlayNow from it:
 
 ```
-https://raw.githubusercontent.com/reefbarman/iPlayNow/main/altstore-source.json
+https://raw.githubusercontent.com/dezzw/iPlayNow/main/altstore-source.json
 ```
 
-**Sideloadly or another signer:** download `iPlayNow.ipa` from the [latest release](https://github.com/reefbarman/iPlayNow/releases/latest) and install it as you would any other IPA.
+**Sideloadly or another signer:** download `iPlayNow.ipa` from the [latest release](https://github.com/dezzw/iPlayNow/releases/latest) and install it as you would any other IPA.
 
 Then follow [Sign-in and library](sign-in-and-library.md) to get started. Every feature and setting is covered in the guides in the sidebar.
 
@@ -68,6 +68,6 @@ You need a GeForce NOW account, and the library shows the games you own on store
 
 ## Help
 
-Found a bug? [Open an issue](https://github.com/reefbarman/iPlayNow/issues/new) with the file from **Settings › Share diagnostics**, and see [Help and troubleshooting](troubleshooting.md) for tips. The [changelog](https://github.com/reefbarman/iPlayNow/blob/main/CHANGELOG.md) lists what changed in each release.
+Found a bug? [Open an issue](https://github.com/dezzw/iPlayNow/issues/new) with the file from **Settings › Share diagnostics**, and see [Help and troubleshooting](troubleshooting.md) for tips. The [changelog](https://github.com/dezzw/iPlayNow/blob/main/CHANGELOG.md) lists what changed in each release.
 
 iPlayNow is not affiliated with or endorsed by NVIDIA.

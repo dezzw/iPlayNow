@@ -1,6 +1,6 @@
 # Changelog
 
-Every iPlayNow release, written for players. The same notes are on each [GitHub release](https://github.com/reefbarman/iPlayNow/releases).
+Every iPlayNow release, written for players. The same notes are on each [GitHub release](https://github.com/dezzw/iPlayNow/releases).
 
 ## v0.4.1 (2026-11-25)
 

@@ -1,6 +1,6 @@
 # iPlayNow feature guides
 
-Everything iPlayNow does, grouped by topic. The [main README](https://github.com/reefbarman/iPlayNow#readme) has the highlights, install steps and first-run setup. The [changelog](https://github.com/reefbarman/iPlayNow/blob/main/CHANGELOG.md) lists what changed in each release. These guides are also published at [reefbarman.github.io/iPlayNow](https://reefbarman.github.io/iPlayNow/).
+Everything iPlayNow does, grouped by topic. The [main README](https://github.com/dezzw/iPlayNow#readme) has the highlights, install steps and first-run setup. The [changelog](https://github.com/dezzw/iPlayNow/blob/main/CHANGELOG.md) lists what changed in each release. These guides are also published at [reefbarman.github.io/iPlayNow](https://reefbarman.github.io/iPlayNow/).
 
 | Guide                                                       | What's in it                                                                                                   |
 | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |

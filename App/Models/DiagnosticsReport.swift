@@ -1,4 +1,5 @@
 import GameController
+import NVSTKit
 import UIKit
 
 /// A plain-text report people can attach to a GitHub issue: app, phone and screen details,
@@ -54,12 +55,20 @@ struct DiagnosticsReport {
 		"""
 	}
 
-	/// From the app's own copy of its log (AppLog): the system log can't be read back in
-	/// App Store and TestFlight builds
+	/// From the app's own copy of its log (AppLog) and NVSTKit's diagnostic buffer: the system
+	/// log can't be read back in App Store and TestFlight builds
 	private static func logLines() -> [String] {
-		AppLogBuffer.shared.snapshot().map { line in
-			"\(line.date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second().secondFraction(.fractional(3)))) [\(line.category)] \(line.level.rawValue) \(line.text)"
+		let app = AppLogBuffer.shared.snapshot().map { line in
+			(line.date, "\(stamp(line.date)) [\(line.category)] \(line.level.rawValue) \(line.text)")
 		}
+		let nvst = NVSTDiagnosticLog.snapshot().map { line in
+			(line.date, "\(stamp(line.date)) [rumble-diag] notice \(line.text)")
+		}
+		return (app + nvst).sorted { $0.0 < $1.0 }.map(\.1)
+	}
+
+	private static func stamp(_ date: Date) -> String {
+		date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second().secondFraction(.fractional(3)))
 	}
 
 	// MARK: - Redaction

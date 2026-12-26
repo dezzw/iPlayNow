@@ -468,10 +468,10 @@ final class StreamSession {
 		guard !inputHeld else {
 			let route = inputRoute()
 			if lastLoggedInputRoute != route {
-				log.notice("input route chosen \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public)")
+				log.notice("input route requested \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public)")
 				lastLoggedInputRoute = route
 			}
-			logControllerSupport(route: route, virtualActive: false, mergedIntoPhysical: false)
+			logControllerSupport(route: route, virtualActive: false, virtualMergedIntoPhysicalSample: false)
 			stream.send(NVSTGamepad(), route: route)
 			return
 		}
@@ -488,25 +488,26 @@ final class StreamSession {
 		}
 		let route = inputRoute()
 		if lastLoggedInputRoute != route {
-			log.notice("input route chosen \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public)")
+			log.notice("input route requested \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public)")
 			lastLoggedInputRoute = route
 		}
 		let virtualActive = virtualPad.buttons != 0 || virtualPad.leftTrigger != 0 || virtualPad.rightTrigger != 0
 			|| virtualPad.leftStick != nil || virtualPad.rightStick != nil
-		let mergedIntoPhysical = controllerKind != .none && virtualActive
-		logControllerSupport(route: route, virtualActive: virtualActive, mergedIntoPhysical: mergedIntoPhysical)
+		let virtualMergedIntoPhysicalSample = controllerKind != .none && virtualActive
+		logControllerSupport(route: route, virtualActive: virtualActive, virtualMergedIntoPhysicalSample: virtualMergedIntoPhysicalSample)
 		stream.send(pad, route: route)
 	}
 
 	/// Records controller support state. Logging only: routing still uses `inputRoute()`.
-	private func logControllerSupport(route: NVSTInputRoute, virtualActive: Bool, mergedIntoPhysical: Bool) {
+	private func logControllerSupport(route: NVSTInputRoute, virtualActive: Bool, virtualMergedIntoPhysicalSample: Bool) {
 		let hidRequested = route == .dualSense || route == .dualShock4
-		let support = "kind=\(String(describing: controllerKind)) layout=\(settings.virtualLayout.rawValue) virtualVisible=\(virtualControlsVisible) requested=\(String(describing: route)) virtualActive=\(virtualActive) mergedIntoPhysical=\(mergedIntoPhysical) inputHeld=\(inputHeld)"
+		let physicalConnected = controllerKind != .none
+		let support = "kind=\(String(describing: controllerKind)) layout=\(settings.virtualLayout.rawValue) virtualVisible=\(virtualControlsVisible) requested=\(String(describing: route)) virtualInputContributing=\(virtualActive) physicalConnected=\(physicalConnected) virtualMergedIntoPhysicalSample=\(virtualMergedIntoPhysicalSample) mergePathAlwaysCombinesVirtual=yes inputHeld=\(inputHeld)"
 		if lastLoggedControllerSupport != support {
 			log.notice("controller support \(support, privacy: .public)")
 			lastLoggedControllerSupport = support
 		}
-		let merge = "mergedIntoPhysical=\(mergedIntoPhysical) physicalKind=\(String(describing: controllerKind)) virtualActive=\(virtualActive) requested=\(String(describing: route)) hidRequested=\(hidRequested) mergedIntoPhysicalHidRequest=\(mergedIntoPhysical && hidRequested)"
+		let merge = "virtualMergedIntoPhysicalSample=\(virtualMergedIntoPhysicalSample) physicalKind=\(String(describing: controllerKind)) virtualInputContributing=\(virtualActive) physicalConnected=\(physicalConnected) requested=\(String(describing: route)) hidRequested=\(hidRequested) virtualMergedIntoPhysicalHidRequest=\(virtualMergedIntoPhysicalSample && hidRequested) mergePathAlwaysCombinesVirtual=yes"
 		if lastLoggedVirtualMerge != merge {
 			log.notice("virtual merge \(merge, privacy: .public)")
 			lastLoggedVirtualMerge = merge

@@ -1,6 +1,5 @@
 import AudioToolbox
 import Foundation
-import os
 
 /// The bundle the native transport runs on: DTLS, SCTP and audio, with no peer-library types in it.
 ///
@@ -146,10 +145,11 @@ public final class NvstNativeBundle: @unchecked Sendable {
     private var lastChannelOpenError: String?
     private var hasLoggedChannelOpens = false
     /// iPlayNow: diagnostic arrival tracking. Not read by rumble or input routing.
-    private let rumbleLog = Logger(subsystem: "iplaynow", category: "rumble-diag")
     private var inboundMessageId: UInt64 = 0
     private var inboundArrivalNs: UInt64 = 0
     private var inboundStream: UInt16 = 0
+    private var inboundHasHaptic = false
+    private var inboundHasHidOutput = false
     private var lastHapticMessageId: UInt64?
     private var lastHapticArrivalNs: UInt64?
     private var lastHidMessageId: UInt64?
@@ -513,6 +513,10 @@ public final class NvstNativeBundle: @unchecked Sendable {
             onInputProtocolNegotiated?(version)
         }
         let (commands, _) = NvstControlCommand.parse(message.payload)
+        // iPlayNow: scan first so both rumble sources in this message log sameMessageAsOther=yes.
+        // The first command is otherwise compared with the other source from an earlier message.
+        inboundHasHaptic = commands.contains { NvstHapticEvent.parse($0) != nil }
+        inboundHasHidOutput = commands.contains { NvstHidPassthrough.parseOutputReport($0) != nil }
         for command in commands { dispatch(command) }
     }
 
@@ -545,7 +549,7 @@ public final class NvstNativeBundle: @unchecked Sendable {
         if command.code == .remoteInput, command.payload.count >= 4 {
             var reader = NvstByteReader(command.payload)
             if let type = try? reader.u32LE(), type == NvstHidPassthrough.Report.eventType {
-                rumbleLog.notice("hid output unparsed length=\(command.payload.count, privacy: .public) message=\(self.inboundMessageId, privacy: .public)")
+                NVSTDiagnosticLog.notice("hid output unparsed length=\(command.payload.count) message=\(inboundMessageId)")
             }
         }
         if let hdrMode = NvstHdrModeNotification.parse(command) {
@@ -566,6 +570,7 @@ public final class NvstNativeBundle: @unchecked Sendable {
     /// iPlayNow: records when a rumble source arrived and how it lines up with the other source.
     /// The time difference is logged only. It is not used to choose which rumble plays.
     private func logRumbleArrival(kind: String, detail: String) {
+        let otherInThisMessage = kind == "haptic-0x010b" ? inboundHasHidOutput : inboundHasHaptic
         let otherId: UInt64?
         let otherNs: UInt64?
         if kind == "haptic-0x010b" {
@@ -581,7 +586,10 @@ public final class NvstNativeBundle: @unchecked Sendable {
         }
         let sameMessage: String
         let delta: String
-        if let otherId, let otherNs {
+        if otherInThisMessage {
+            sameMessage = "yes"
+            delta = "0ns"
+        } else if let otherId, let otherNs {
             sameMessage = otherId == inboundMessageId ? "yes" : "no"
             let diff = inboundArrivalNs >= otherNs ? inboundArrivalNs - otherNs : otherNs - inboundArrivalNs
             delta = "\(diff)ns"
@@ -589,7 +597,7 @@ public final class NvstNativeBundle: @unchecked Sendable {
             sameMessage = "unknown"
             delta = "none"
         }
-        rumbleLog.notice("rumble arrival kind=\(kind, privacy: .public) t=\(self.inboundArrivalNs, privacy: .public)ns message=\(self.inboundMessageId, privacy: .public) stream=\(self.inboundStream, privacy: .public) sameMessageAsOther=\(sameMessage, privacy: .public) deltaFromOther=\(delta, privacy: .public) \(detail, privacy: .public)")
+        NVSTDiagnosticLog.notice("rumble arrival kind=\(kind) t=\(inboundArrivalNs)ns message=\(inboundMessageId) stream=\(inboundStream) sameMessageAsOther=\(sameMessage) deltaFromOther=\(delta) \(detail)")
     }
 
     private func handleChannelOpened(_ stream: UInt16) {

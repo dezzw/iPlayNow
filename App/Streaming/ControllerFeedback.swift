@@ -128,7 +128,11 @@ final class ControllerFeedback {
 
 	/// Queue
 	private func drive(left: Float, right: Float, sharpness: (Float, Float)) {
-		guard motorsEnabled, !handles.isEmpty || phone != nil else { return }
+		guard motorsEnabled, !handles.isEmpty || phone != nil else {
+			log.notice("rumble drive skipped motorsEnabled=\(self.motorsEnabled, privacy: .public) handles=\(self.handles.count, privacy: .public) phone=\(self.phone != nil, privacy: .public)")
+			return
+		}
+		log.notice("rumble drive applied left=\(left, privacy: .public) right=\(right, privacy: .public) handles=\(self.handles.count, privacy: .public) phone=\(self.phone != nil, privacy: .public)")
 		let l = min(1, max(0, left))
 		let r = min(1, max(0, right))
 		rumbleOut = [(l, sharpness.0), (r, sharpness.1)]

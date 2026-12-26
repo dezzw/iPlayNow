@@ -156,8 +156,6 @@ public final class NVSTStream: @unchecked Sendable {
 	private let audioQueue = DispatchQueue(label: "dev.reefbarman.iplaynow.nvst.audio", qos: .userInteractive)
 	private let rumbleQueue = DispatchQueue(label: "dev.reefbarman.iplaynow.nvst.rumble")
 	private var audioTimer: DispatchSourceTimer?
-	/// Diagnostic only. Does not choose which rumble plays.
-	private let rumbleLog = Logger(subsystem: "iplaynow", category: "rumble-diag")
 
 	public init(config: NVSTStreamConfig) {
 		self.config = config
@@ -216,7 +214,13 @@ public final class NVSTStream: @unchecked Sendable {
 	private func routeSummary() -> String {
 		let snapshot = state.withLock { ($0.requestedRoute, $0.hidCapability) }
 		let fellBack = Self.fellBackToXInput(route: snapshot.0, capability: snapshot.1)
-		return "requested=\(snapshot.0) fellBackToXInput=\(fellBack) mask=\(snapshot.1.map { String($0.raw, radix: 16) } ?? "none")"
+		let resolved: String
+		switch snapshot.0 {
+		case .xinput: resolved = "xinput"
+		case .dualShock4: resolved = snapshot.1?.supportsDualShock4 == true ? "dualShock4" : "xinput"
+		case .dualSense: resolved = snapshot.1?.supportsDualSense == true ? "dualSense" : "xinput"
+		}
+		return "requested=\(snapshot.0) resolved=\(resolved) fellBackToXInput=\(fellBack) mask=\(snapshot.1.map { String($0.raw, radix: 16) } ?? "none")"
 	}
 
 	private static func fellBackToXInput(route: NVSTInputRoute, capability: NvstHidPassthrough.SeatCapability?) -> Bool {
@@ -324,7 +328,7 @@ public final class NVSTStream: @unchecked Sendable {
 			},
 			prepareHid: { [weak self] capability in
 				self?.state.withLock { $0.hidCapability = capability }
-				self?.rumbleLog.notice("hid capability mask=\(capability.map { String($0.raw, radix: 16) } ?? "none", privacy: .public) ds4=\(capability?.supportsDualShock4 ?? false, privacy: .public) ds5=\(capability?.supportsDualSense ?? false, privacy: .public)")
+				NVSTDiagnosticLog.notice("hid capability mask=\(capability.map { String($0.raw, radix: 16) } ?? "none") helperSupportsDualShock4=\(capability?.supportsDualShock4 ?? false) helperSupportsDualSense=\(capability?.supportsDualSense ?? false) bitsUnverified=yes")
 				self?.input.setCapability(capability)
 				return self?.input.descriptorBitmap() ?? NvstGamepadPacket.connectedBitmap
 			},
@@ -356,8 +360,12 @@ public final class NVSTStream: @unchecked Sendable {
 			return state.rumbleGeneration
 		}
 		guard let generation else { return }
-		state.withLock { $0.lastPlayedRumble = "haptic-0x010b" }
-		rumbleLog.notice("rumble played source=haptic-0x010b low=\(low, privacy: .public) high=\(high, privacy: .public) generation=\(generation, privacy: .public) lastPlayed=\(self.state.withLock { $0.lastPlayedRumble }, privacy: .public) route=\(self.routeSummary(), privacy: .public)")
+		let previousPlayed = state.withLock { state -> String in
+			let previous = state.lastPlayedRumble
+			state.lastPlayedRumble = "haptic-0x010b"
+			return previous
+		}
+		NVSTDiagnosticLog.notice("rumble callback source=haptic-0x010b low=\(low) high=\(high) generation=\(generation) previousLastPlayed=\(previousPlayed) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(routeSummary())")
 		onRumble?(low, high)
 		// A pulse holds the motors for its duration; a state record holds until the next record.
 		guard event.durationMilliseconds != nil, !event.isSilent else { return }
@@ -365,7 +373,7 @@ public final class NVSTStream: @unchecked Sendable {
 		rumbleQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
 			guard let self, self.state.withLock({ $0.rumbleGeneration == generation }) else { return }
 			self.state.withLock { $0.lastPlayedRumble = "pulse-stop" }
-			self.rumbleLog.notice("rumble played source=pulse-stop low=0 high=0 generation=\(generation, privacy: .public) route=\(self.routeSummary(), privacy: .public)")
+			NVSTDiagnosticLog.notice("rumble callback source=pulse-stop low=0 high=0 generation=\(generation) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(self.routeSummary())")
 			self.onRumble?(0, 0)
 		}
 	}
@@ -503,7 +511,6 @@ final class NVSTInputGate: @unchecked Sendable {
 	private var latest = NVSTGamepad()
 	private var route = NVSTInputRoute.xinput
 	private var capability: NvstHidPassthrough.SeatCapability?
-	private let routeLog = Logger(subsystem: "iplaynow", category: "rumble-diag")
 	private var lastLoggedRoute: String?
 	private var sequence: UInt16 = 0
 	private var hidSequence: UInt16 = 0
@@ -584,23 +591,27 @@ final class NVSTInputGate: @unchecked Sendable {
 		let fellBack = route != .xinput && hid == nil
 		let routeLine = "requested=\(route) resolved=\(hid.map(String.init(describing:)) ?? "xinput") fellBackToXInput=\(fellBack) mask=\(capability.map { String($0.raw, radix: 16) } ?? "none")"
 		if lastLoggedRoute != routeLine {
-			routeLog.notice("input route \(routeLine, privacy: .public)")
+			NVSTDiagnosticLog.notice("input route \(routeLine)")
 			lastLoggedRoute = routeLine
 		}
 		let bitmap = hid == nil ? NvstGamepadPacket.connectedBitmap : NvstGamepadPacket.xinputBitmap(for: [])
 		if announcedBitmap != bitmap {
-			routeLog.notice("descriptor bitmap \(self.announcedBitmap.map { String($0, radix: 16) } ?? "none", privacy: .public) -> \(String(bitmap, radix: 16), privacy: .public)")
+			NVSTDiagnosticLog.notice("descriptor bitmap \(announcedBitmap.map { String($0, radix: 16) } ?? "none") -> \(String(bitmap, radix: 16))")
 			_ = bundle.sendControl(NvstInputActivation.deviceDescriptor(
 				timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: bitmap))
 			announcedBitmap = bitmap
 		}
 		if attachedHid != hid {
-			routeLog.notice("hid registration \(self.attachedHid.map(String.init(describing:)) ?? "none", privacy: .public) -> \(hid.map(String.init(describing:)) ?? "none", privacy: .public)")
+			NVSTDiagnosticLog.notice("hid registration \(attachedHid.map(String.init(describing:)) ?? "none") -> \(hid.map(String.init(describing:)) ?? "none")")
 			detachHid()
 			if let hid { attachHid(hid) }
 			attachedHid = hid
 			let product = hid.map { $0 == .dualSense ? NvstSonyHidReport.dualSenseProduct : NvstSonyHidReport.dualShock4Product }
-			routeLog.notice("hid device attached=\(hid.map(String.init(describing:)) ?? "none", privacy: .public) product=\(product.map { String($0, radix: 16) } ?? "none", privacy: .public) deviceId=\(NvstSonyHidReport.deviceId(), privacy: .public) fellBackToXInput=\(fellBack, privacy: .public)")
+			if let hid {
+				NVSTDiagnosticLog.notice("hid device attached=\(hid) product=\(product.map { String($0, radix: 16) } ?? "none") deviceId=\(NvstSonyHidReport.deviceId()) fellBackToXInput=\(fellBack)")
+			} else {
+				NVSTDiagnosticLog.notice("hid device detached product=none deviceId=\(NvstSonyHidReport.deviceId()) fellBackToXInput=\(fellBack)")
+			}
 		}
 		sequence &+= 1
 		let packet = NvstGamepadPacket(sequence: sequence, timestampMicroseconds: clock.elapsedMicroseconds(),
@@ -794,11 +805,11 @@ actor NVSTRunner {
 			nativeBundle.onHapticEvents = { events in haptics(events) }
 			nativeBundle.onHidOutput = { [weak self] report in
 				guard let rumble = NvstHidPassthrough.rumble(from: report) else {
-					self?.rumbleLog.notice("hid output did not play rumble deviceId=\(report.deviceId, privacy: .public) reportType=\(report.reportType, privacy: .public) length=\(report.data.count, privacy: .public)")
+					NVSTDiagnosticLog.notice("hid output did not call onRumble deviceId=\(report.deviceId) reportType=\(report.reportType) length=\(report.data.count)")
 					return
 				}
 				self?.state.withLock { $0.lastPlayedRumble = "hid-output" }
-				self?.rumbleLog.notice("rumble played source=hid-output low=\(rumble.low, privacy: .public) high=\(rumble.high, privacy: .public) route=\(self?.routeSummary() ?? "unknown", privacy: .public)")
+				NVSTDiagnosticLog.notice("rumble callback source=hid-output low=\(rumble.low) high=\(rumble.high) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(self?.routeSummary() ?? "unknown")")
 				self?.onRumble?(rumble.low, rumble.high)
 			}
 			// Only when the rig offered mic carriage on the bundle, or ANNOUNCE would claim one it never asked for.

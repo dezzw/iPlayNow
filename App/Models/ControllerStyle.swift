@@ -2,8 +2,9 @@ import GameController
 import Observation
 
 /// Which buttons to name: PlayStation names while a DualSense or DualShock 4 is the controller
-/// in use, Xbox names for anything else. The game always gets an Xbox pad; this is only what
-/// the app calls the buttons (and which model the Controller Test shows).
+/// in use, Xbox names for anything else. This is what the app calls the buttons (and which model
+/// the Controller Test shows). A physical PlayStation pad is sent as that PlayStation controller
+/// when the seat allows HID.
 enum ControllerStyle: Equatable {
 	case xbox, dualSense, dualShock
 

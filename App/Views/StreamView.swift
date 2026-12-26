@@ -160,6 +160,10 @@ struct StreamView: View {
 			session?.apply(new)
 			update()
 		}
+		.onChange(of: showsVirtualControls) { _, visible in
+			session?.virtualControlsVisible = visible
+			session?.refreshInputRoute()
+		}
 		.onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { notification in
 			guard matchesStreamScene(notification) else { return }
 			streamSceneActive = false
@@ -360,6 +364,7 @@ struct StreamView: View {
 		}
 		session.input.onMenuCombo = { showMenu = true }
 		self.session = session
+		session.virtualControlsVisible = showsVirtualControls
 		session.start()
 	}
 

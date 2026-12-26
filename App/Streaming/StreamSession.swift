@@ -86,6 +86,9 @@ final class StreamSession {
 	@ObservationIgnored private(set) var streamSettings: StreamSettings
 	@ObservationIgnored private var physicalPad = NVSTGamepad()
 	@ObservationIgnored private var virtualPad = VirtualPadState()
+	@ObservationIgnored private var controllerKind: PhysicalControllerKind = .none
+	/// Whether the on-screen controls are visible. The PlayStation virtual layout reports as DualSense only then.
+	@ObservationIgnored var virtualControlsVisible = false
 	@ObservationIgnored private var guideRelease: DispatchWorkItem?
 	@ObservationIgnored private var gyroStick = GyroStick()
 	/// Where gyro aiming is pushing the right stick, on top of the sticks themselves
@@ -222,6 +225,11 @@ final class StreamSession {
 			self?.physicalPad = pad
 			self?.sendPad()
 		}
+		input.onKind = { [weak self] kind in
+			self?.controllerKind = kind
+			self?.sendPad()
+		}
+		controllerKind = input.kind
 		input.onGyroAim = { [weak self] gyro, ts in self?.gyroAimed(gyro: gyro, timestamp: ts) }
 		input.start()
 
@@ -354,6 +362,10 @@ final class StreamSession {
 
 	/// Applies new settings. Resolution, frame rate, bitrate and codec are fixed for a session
 	/// (the stream menu doesn't offer them), so those keep coming from `streamSettings`.
+	func refreshInputRoute() {
+		sendPad()
+	}
+
 	func apply(_ new: StreamSettings) {
 		settings = new
 		input.gyroAimEnabled = new.gyroAim != .off
@@ -365,6 +377,7 @@ final class StreamSession {
 		input.feedback.phoneHapticsScale = new.phoneHaptics.scale
 		input.feedback.controllerVibrationScale = new.controllerVibration.scale
 		input.feedback.controllerRumbleRate = new.controllerRumbleRate
+		sendPad()
 		renderer?.setDisplayMode(new.displayMode)
 		configureRenderer()
 	}
@@ -447,7 +460,7 @@ final class StreamSession {
 	private func sendPad() {
 		guard let stream else { return }
 		guard !inputHeld else {
-			stream.send(NVSTGamepad())
+			stream.send(NVSTGamepad(), route: inputRoute())
 			return
 		}
 		var pad = physicalPad
@@ -461,7 +474,21 @@ final class StreamSession {
 			pad.rightX = Int16(clamping: Int(pad.rightX) + Int((gyroStickPosition.x * 32767).rounded()))
 			pad.rightY = Int16(clamping: Int(pad.rightY) + Int((gyroStickPosition.y * 32767).rounded()))
 		}
-		stream.send(pad)
+		stream.send(pad, route: inputRoute())
+	}
+
+	/// Physical PlayStation pads use HID. A physical Xbox, Backbone, MFi or unknown pad stays on XInput
+	/// even when the virtual layout is PlayStation. With no physical pad, the PlayStation virtual layout
+	/// reports as DualSense while the on-screen controls are visible.
+	private func inputRoute() -> NVSTInputRoute {
+		switch controllerKind {
+		case .dualSense: return .dualSense
+		case .dualShock4: return .dualShock4
+		case .other: return .xinput
+		case .none:
+			if virtualControlsVisible, settings.virtualLayout == .playStation { return .dualSense }
+			return .xinput
+		}
 	}
 
 	private func gyroAimed(gyro: SIMD3<Float>, timestamp: UInt32) {

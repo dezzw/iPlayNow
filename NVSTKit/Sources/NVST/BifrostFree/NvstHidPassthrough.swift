@@ -144,13 +144,44 @@ public enum NvstHidPassthrough {
     }
 
     /// `ri.hidDeviceMask` from the seat's DESCRIBE, as Geronimo reads it ("Configuring server
-    /// supported Hid devices: Supports DS4: %s, DS5: %s (raw:%x)"). Which bit is which is inferred
-    /// from that string's order; the official capture announces 4 back.
+    /// supported Hid devices: Supports DS4: %s, DS5: %s (raw:%x)").
+    ///
+    /// iPlayNow: bit meanings come from the official Windows client, not from the log string's
+    /// word order. In Geronimo.dll the function at `0x1800e7180` tests bit 2 (`bt $0x2`) and
+    /// stores that result with the DS4 setter at `0x1800b98e0` (`+0x142`), then tests bit 1
+    /// (`bt $0x1`) and stores that result with the DS5 setter at `0x1800b98f0` (`+0x143`).
+    /// The same function then formats the log string with the DS4 yes/no chosen by bit 2 and
+    /// the DS5 yes/no chosen by bit 1. The captured announce value 4 is therefore DS4 only.
     public struct SeatCapability: Equatable, Sendable {
         public let raw: UInt32
         public init(raw: UInt32) { self.raw = raw }
-        public var supportsDualShock4: Bool { raw & 0x1 != 0 }
+        /// iPlayNow: Geronimo `0x1800e7194` / `0x1800e71ea`, mask `0x4`.
+        public var supportsDualShock4: Bool { raw & 0x4 != 0 }
+        /// iPlayNow: Geronimo `0x1800e71b3` / `0x1800e71d1`, mask `0x2`.
         public var supportsDualSense: Bool { raw & 0x2 != 0 }
         public var summary: String { "hidDeviceMask=0x\(String(raw, radix: 16)) ds4=\(supportsDualShock4) ds5=\(supportsDualSense)" }
+    }
+
+    /// iPlayNow: reads `ri.hidDeviceMask` from a DESCRIBE body. A missing or unparsable value
+    /// means the seat did not advertise HID support.
+    public static func seatCapability(describeSDP sdp: String) -> SeatCapability? {
+        guard let text = NvstRtspSdp.attribute(sdp, "ri.hidDeviceMask"), let raw = UInt32(text) else { return nil }
+        return SeatCapability(raw: raw)
+    }
+
+    /// iPlayNow: rumble bytes from a seat HID output report. DualShock 4 USB output is report
+    /// `0x05`; the motor bytes sit at offsets 4 and 5 of that report. DualSense USB output is
+    /// report `0x02`; the effect block starts at byte 1, and its rumble bytes are at effect
+    /// offsets 2 and 3.
+    public static func rumble(from report: Report) -> (low: Float, high: Float)? {
+        let bytes = [UInt8](report.data)
+        guard let reportId = bytes.first else { return nil }
+        if reportId == 0x05, bytes.count >= 6 {
+            return (Float(bytes[5]) / 255, Float(bytes[4]) / 255)
+        }
+        if reportId == 0x02, bytes.count >= 5 {
+            return (Float(bytes[4]) / 255, Float(bytes[3]) / 255)
+        }
+        return nil
     }
 }

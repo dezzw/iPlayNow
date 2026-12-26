@@ -4,6 +4,20 @@ import NVSTKit
 import os
 import UIKit
 
+/// Which physical controller is in use. PlayStation pads can go out as HID; everything else stays Xbox.
+enum PhysicalControllerKind: Equatable {
+	case none, dualShock4, dualSense, other
+
+	init(_ controller: GCController?) {
+		switch controller?.extendedGamepad {
+		case is GCDualSenseGamepad: self = .dualSense
+		case is GCDualShockGamepad: self = .dualShock4
+		case nil: self = .none
+		default: self = .other
+		}
+	}
+}
+
 /// Maps the connected game controller to an Xbox-style NVST pad.
 ///
 /// - Buttons are mapped by name (A = A, B = B, Menu = Start, Options/View = Back, Home = Guide).
@@ -14,6 +28,9 @@ import UIKit
 final class ControllerInput {
 	/// Called on the main thread with the latest pad state.
 	var onPad: ((NVSTGamepad) -> Void)?
+	/// Called on the main thread when the controller in use changes type.
+	var onKind: ((PhysicalControllerKind) -> Void)?
+	private(set) var kind: PhysicalControllerKind = .none
 	/// Any thread, whenever motion is read: gyro rad/s and accel g (+1 g up at rest), in the
 	/// same axes as `onGyroAim`, and the sensor's microseconds. For the Controller Test.
 	var onMotion: ((SIMD3<Float>, SIMD3<Float>, UInt32) -> Void)?
@@ -133,6 +150,8 @@ final class ControllerInput {
 		}
 		controller = next
 		controllerName = next?.vendorName
+		kind = PhysicalControllerKind(next)
+		onKind?(kind)
 		lastControllerMotion = nil
 		calibration.withLock { $0.reset() }
 		feedback.attach(next)
@@ -194,6 +213,9 @@ final class ControllerInput {
 		set(pad.buttonHome?.isPressed ?? false, NVSTGamepad.guide)
 		let viewPressed = pad.buttonOptions?.isPressed ?? false
 		set(viewPressed, NVSTGamepad.back)
+		let touchpad = (pad as? GCDualSenseGamepad)?.touchpadButton.isPressed
+			?? (pad as? GCDualShockGamepad)?.touchpadButton.isPressed
+			?? false
 
 		var state = NVSTGamepad()
 		state.buttons = b
@@ -204,6 +226,7 @@ final class ControllerInput {
 		state.leftY = Self.axis(pad.leftThumbstick.yAxis.value)
 		state.rightX = Self.axis(pad.rightThumbstick.xAxis.value)
 		state.rightY = Self.axis(pad.rightThumbstick.yAxis.value)
+		state.touchpadPressed = touchpad
 
 		lastPad = state
 		onPad?(state)

@@ -42,6 +42,19 @@ enum DisplayMode: String, Codable, CaseIterable, Identifiable {
 }
 
 
+/// On-screen button layout. Xbox stays on XInput. PlayStation is reported as DualSense.
+enum VirtualControlsLayout: String, Codable, CaseIterable, Identifiable {
+	case xbox, playStation
+
+	var id: Self { self }
+	var label: String {
+		switch self {
+		case .xbox: "Xbox"
+		case .playStation: "PlayStation"
+		}
+	}
+}
+
 enum VirtualControlsMode: String, Codable, CaseIterable, Identifiable {
 	case auto, always, never
 
@@ -219,6 +232,8 @@ struct StreamSettings: Codable, Equatable {
 	/// Bluetooth packet on the link the controller's input uses; too many can stall input.
 	var controllerRumbleRate: Double = 25
 	var virtualControls: VirtualControlsMode = .auto
+	/// Default Xbox. PlayStation changes the on-screen icons and, with no physical controller, reports as DualSense.
+	var virtualLayout: VirtualControlsLayout = .xbox
 	var controlsSize: ControlsSize = .medium
 	/// 0.2...1, multiplies the virtual controls' own transparency
 	var controlsOpacity: Double = 1
@@ -293,6 +308,7 @@ struct StreamSettings: Codable, Equatable {
 		controllerVibration = (try? c.decodeIfPresent(ControllerVibration.self, forKey: .controllerVibration)) ?? d.controllerVibration
 		controllerRumbleRate = min(100, max(10, try c.decodeIfPresent(Double.self, forKey: .controllerRumbleRate) ?? d.controllerRumbleRate))
 		virtualControls = (try? c.decodeIfPresent(VirtualControlsMode.self, forKey: .virtualControls)) ?? d.virtualControls
+		virtualLayout = (try? c.decodeIfPresent(VirtualControlsLayout.self, forKey: .virtualLayout)) ?? d.virtualLayout
 		controlsSize = (try? c.decodeIfPresent(ControlsSize.self, forKey: .controlsSize)) ?? d.controlsSize
 		controlsOpacity = min(1, max(0.2, try c.decodeIfPresent(Double.self, forKey: .controlsOpacity) ?? d.controlsOpacity))
 		fixedSticks = try c.decodeIfPresent(Bool.self, forKey: .fixedSticks) ?? d.fixedSticks

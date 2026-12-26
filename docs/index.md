@@ -30,7 +30,7 @@ title: GeForce NOW for iPhone and iPad
   </a>
   <a class="feature-card" href="{{ '/touch-and-virtual-controls.html' | relative_url }}">
     <span class="feature-title">Virtual controls and touch</span>
-    <p>On-screen sticks and buttons when you don't have a controller, touch as a mouse for launchers, and the iPhone keyboard for typing.</p>
+    <p>On-screen sticks and buttons when you don't have a controller, with an Xbox or PlayStation layout, touch as a mouse for launchers, and the iPhone keyboard for typing.</p>
   </a>
   <a class="feature-card" href="{{ '/connection.html' | relative_url }}">
     <span class="feature-title">A connection that looks after itself</span>

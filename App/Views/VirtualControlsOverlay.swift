@@ -18,6 +18,8 @@ struct VirtualControlsStyle: Equatable {
 	var opacity: CGFloat = 1
 	/// Sticks sit in fixed spots instead of starting wherever a thumb lands
 	var fixedSticks = false
+	/// PlayStation layout draws Cross, Circle, Square, Triangle, L1, R1, L2, R2, Create and Options.
+	var playStationLayout = false
 
 	init() {}
 
@@ -25,6 +27,7 @@ struct VirtualControlsStyle: Equatable {
 		scale = settings.controlsSize.scale
 		opacity = CGFloat(min(1, max(0.2, settings.controlsOpacity)))
 		fixedSticks = settings.fixedSticks
+		playStationLayout = settings.virtualLayout == .playStation
 	}
 }
 
@@ -129,23 +132,24 @@ final class VirtualControlsOverlay: UIView {
 		dpadRect = rect(x, row, 116, 116)
 		// In the open space inside the D-pad and face buttons, clear of L3/R3
 		fixedStickCentres = [CGPoint(x: x + 150 * s, y: row - 20 * s), CGPoint(x: right - 150 * s, y: row - 20 * s)]
+		let playStation = style.playStationLayout
 		controls = [
-			Control("LT", rect(x - 32 * s, shoulders, 56, 44), .trigger(left: true), rounded: true),
-			Control("LB", rect(x + 32 * s, shoulders, 56, 44), .button(NVSTGamepad.leftShoulder), rounded: true),
-			Control("RB", rect(right - 32 * s, shoulders, 56, 44), .button(NVSTGamepad.rightShoulder), rounded: true),
-			Control("RT", rect(right + 32 * s, shoulders, 56, 44), .trigger(left: false), rounded: true),
+			Control(playStation ? "L2" : "LT", rect(x - 32 * s, shoulders, 56, 44), .trigger(left: true), rounded: true),
+			Control(playStation ? "L1" : "LB", rect(x + 32 * s, shoulders, 56, 44), .button(NVSTGamepad.leftShoulder), rounded: true),
+			Control(playStation ? "R1" : "RB", rect(right - 32 * s, shoulders, 56, 44), .button(NVSTGamepad.rightShoulder), rounded: true),
+			Control(playStation ? "R2" : "RT", rect(right + 32 * s, shoulders, 56, 44), .trigger(left: false), rounded: true),
 			Control("▲", rect(x, row - 36 * s, 36, 36), .dpad(NVSTGamepad.dpadUp), rounded: true),
 			Control("◀", rect(x - 36 * s, row, 36, 36), .dpad(NVSTGamepad.dpadLeft), rounded: true),
 			Control("▶", rect(x + 36 * s, row, 36, 36), .dpad(NVSTGamepad.dpadRight), rounded: true),
 			Control("▼", rect(x, row + 36 * s, 36, 36), .dpad(NVSTGamepad.dpadDown), rounded: true),
-			button("Y", right, row - 36 * s, NVSTGamepad.y, tint: Self.yellow),
-			button("X", right - 36 * s, row, NVSTGamepad.x, tint: Self.blue),
-			button("B", right + 36 * s, row, NVSTGamepad.b, tint: Self.red),
-			button("A", right, row + 36 * s, NVSTGamepad.a, tint: Self.green),
-			button("LS", x + 76 * s, row + 37 * s, NVSTGamepad.leftThumb),
-			button("RS", right - 76 * s, row + 37 * s, NVSTGamepad.rightThumb),
-			Control("View", systemRect(middle - 32), .button(NVSTGamepad.back), rounded: true, icon: Self.viewIcon),
-			Control("Menu", systemRect(middle + 32), .button(NVSTGamepad.start), rounded: true, icon: Self.menuIcon),
+			button(playStation ? "△" : "Y", right, row - 36 * s, NVSTGamepad.y, tint: playStation ? nil : Self.yellow),
+			button(playStation ? "□" : "X", right - 36 * s, row, NVSTGamepad.x, tint: playStation ? nil : Self.blue),
+			button(playStation ? "○" : "B", right + 36 * s, row, NVSTGamepad.b, tint: playStation ? nil : Self.red),
+			button(playStation ? "✕" : "A", right, row + 36 * s, NVSTGamepad.a, tint: playStation ? nil : Self.green),
+			button(playStation ? "L3" : "LS", x + 76 * s, row + 37 * s, NVSTGamepad.leftThumb),
+			button(playStation ? "R3" : "RS", right - 76 * s, row + 37 * s, NVSTGamepad.rightThumb),
+			Control(playStation ? "Create" : "View", systemRect(middle - 32), .button(NVSTGamepad.back), rounded: true, icon: playStation ? nil : Self.viewIcon),
+			Control(playStation ? "Options" : "Menu", systemRect(middle + 32), .button(NVSTGamepad.start), rounded: true, icon: playStation ? nil : Self.menuIcon),
 		]
 		setNeedsDisplay()
 	}

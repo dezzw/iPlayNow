@@ -291,6 +291,7 @@ extension NvstRtspNegotiator {
             remoteIceUsernameFragment: resolved.remoteUfrag,
             remoteDTLSFingerprint: described.remoteFingerprint,
             hmacSeedPresent: described.hmacSeed != nil,
+            hidCapability: NvstHidPassthrough.seatCapability(describeSDP: described.body),
             steps: steps,
             release: { reason in
                 await connection.stopKeepAlive()

@@ -81,6 +81,8 @@ public final class NvstNativeBundle: @unchecked Sendable {
     public var onSeatStats: (@Sendable (NvstSeatStats) -> Void)?
     public var onSeatTermination: (@Sendable (NvstSeatTermination) -> Void)?
     public var onHapticEvents: (@Sendable ([NvstHapticEvent]) -> Void)?
+    /// iPlayNow: seat HID output reports (rumble and similar) for a passed-through controller.
+    public var onHidOutput: (@Sendable (NvstHidPassthrough.Report) -> Void)?
     public var onHdrMode: (@Sendable (NvstHdrModeNotification) -> Void)?
     /// The seat's live session-limit timer (`0x0103`), parsed from the same JSON the vendor client reads.
     public var onSessionLimitUpdate: (@Sendable (StreamSessionLimitUpdate) -> Void)?
@@ -511,6 +513,11 @@ public final class NvstNativeBundle: @unchecked Sendable {
         }
         if let haptics = NvstHapticEvent.parse(command) {
             if !haptics.isEmpty { onHapticEvents?(haptics) }
+            return
+        }
+        // iPlayNow: HID output shares command 0x206 with other remote-input events.
+        if let hid = NvstHidPassthrough.parseOutputReport(command) {
+            onHidOutput?(hid)
             return
         }
         if let hdrMode = NvstHdrModeNotification.parse(command) {

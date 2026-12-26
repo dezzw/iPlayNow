@@ -4,6 +4,8 @@
 
 Xbox, PlayStation (DualSense and DualShock 4), Backbone and other MFi controllers. With a DualSense or DualShock 4 connected, the app names buttons the PlayStation way (Cross, Circle, L2 and so on).
 
+When GeForce NOW allows it, a DualShock 4 is sent as a DualShock 4 and a DualSense is sent as a DualSense. Xbox controllers, Backbone and other controllers are still sent as Xbox. If GeForce NOW does not allow that, the PlayStation controller is sent as Xbox instead.
+
 Hold **View + Menu** for a second during a stream to open the stream menu.
 
 ## The Xbox button and the Home button

@@ -47,6 +47,8 @@ public struct NVSTGamepad: Equatable, Sendable {
 	public var leftY: Int16 = 0
 	public var rightX: Int16 = 0
 	public var rightY: Int16 = 0
+	/// PlayStation touchpad click. XInput has no field for it; HID reports carry it.
+	public var touchpadPressed = false
 
 	public init() {}
 
@@ -197,7 +199,12 @@ public final class NVSTStream: @unchecked Sendable {
 
 	/// Any thread. Stored until input activates, then sent. Pad 0, bitmap 0x0101.
 	public func send(_ pad: NVSTGamepad) {
-		input.send(pad)
+		input.send(pad, route: .xinput)
+	}
+
+	/// Any thread. `route` chooses XInput or a PlayStation HID report for this sample.
+	public func send(_ pad: NVSTGamepad, route: NVSTInputRoute) {
+		input.send(pad, route: route)
 	}
 
 	/// Any thread. An absolute pointer position, `x`/`y` within a `width`×`height` space covering
@@ -292,7 +299,16 @@ public final class NVSTStream: @unchecked Sendable {
 				bundle?.setMicrophoneCaptureEnabled(live)
 				if bundle == nil { self.input.deactivate(sendingNeutral: false) }
 			},
-			inputActivated: { [weak self] bundle, clock in self?.input.activate(bundle: bundle, clock: clock) })
+			inputActivated: { [weak self] bundle, clock, _ in
+				self?.input.activate(bundle: bundle, clock: clock)
+			},
+			prepareHid: { [weak self] capability in
+				self?.input.setCapability(capability)
+				return self?.input.descriptorBitmap() ?? NvstGamepadPacket.connectedBitmap
+			},
+			noteDescriptor: { [weak self] bitmap in
+				self?.input.noteDescriptor(bitmap)
+			})
 	}
 
 	private func finish(_ end: NVSTEnd) {
@@ -459,8 +475,26 @@ final class NVSTInputGate: @unchecked Sendable {
 	private var bundle: NvstNativeBundle?
 	private var clock: NvstSessionClock?
 	private var latest = NVSTGamepad()
+	private var route = NVSTInputRoute.xinput
+	private var capability: NvstHidPassthrough.SeatCapability?
 	private var sequence: UInt16 = 0
+	private var hidSequence: UInt16 = 0
+	private var hidCounter: UInt8 = 0
+	private var announcedBitmap: UInt16?
+	private var attachedHid: NVSTInputRoute?
 	private var heldButtons: Set<NVSTMouseButton> = []
+
+	func setCapability(_ capability: NvstHidPassthrough.SeatCapability?) {
+		queue.sync { self.capability = capability }
+	}
+
+	func descriptorBitmap() -> UInt16 {
+		queue.sync { resolvedHidRoute() == nil ? NvstGamepadPacket.connectedBitmap : NvstGamepadPacket.xinputBitmap(for: []) }
+	}
+
+	func noteDescriptor(_ bitmap: UInt16) {
+		queue.sync { announcedBitmap = bitmap }
+	}
 
 	func sendRemote(_ packet: Data) {
 		queue.async { [self] in transmitRemote(packet) }
@@ -480,9 +514,10 @@ final class NVSTInputGate: @unchecked Sendable {
 		_ = bundle.sendControl(NvstControlCommand(code: .remoteInput, payload: framed))
 	}
 
-	func send(_ pad: NVSTGamepad) {
+	func send(_ pad: NVSTGamepad, route: NVSTInputRoute) {
 		queue.async { [self] in
 			latest = pad
+			self.route = route
 			transmit()
 		}
 	}
@@ -499,12 +534,16 @@ final class NVSTInputGate: @unchecked Sendable {
 		queue.sync {
 			if sendingNeutral, bundle != nil {
 				latest = NVSTGamepad()
+				route = .xinput
 				transmit()
+				detachHid()
 				for button in heldButtons {
 					transmitRemote(NvstRemoteInput.mouseButton(button.wire, isPressed: false))
 				}
 			}
 			heldButtons.removeAll()
+			announcedBitmap = nil
+			attachedHid = nil
 			bundle = nil
 			clock = nil
 		}
@@ -512,12 +551,76 @@ final class NVSTInputGate: @unchecked Sendable {
 
 	private func transmit() {
 		guard let bundle, let clock else { return }
+		let hid = resolvedHidRoute()
+		let bitmap = hid == nil ? NvstGamepadPacket.connectedBitmap : NvstGamepadPacket.xinputBitmap(for: [])
+		if announcedBitmap != bitmap {
+			_ = bundle.sendControl(NvstInputActivation.deviceDescriptor(
+				timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: bitmap))
+			announcedBitmap = bitmap
+		}
+		if attachedHid != hid {
+			detachHid()
+			if let hid { attachHid(hid) }
+			attachedHid = hid
+		}
 		sequence &+= 1
 		let packet = NvstGamepadPacket(sequence: sequence, timestampMicroseconds: clock.elapsedMicroseconds(),
-			buttons: latest.buttons, leftTrigger: latest.leftTrigger, rightTrigger: latest.rightTrigger,
-			leftStickX: latest.leftX, leftStickY: latest.leftY, rightStickX: latest.rightX, rightStickY: latest.rightY)
+			buttons: hid == nil ? latest.buttons : 0,
+			leftTrigger: hid == nil ? latest.leftTrigger : 0,
+			rightTrigger: hid == nil ? latest.rightTrigger : 0,
+			leftStickX: hid == nil ? latest.leftX : 0,
+			leftStickY: hid == nil ? latest.leftY : 0,
+			rightStickX: hid == nil ? latest.rightX : 0,
+			rightStickY: hid == nil ? latest.rightY : 0,
+			connectedBitmap: bitmap)
 		if let encoded = try? packet.command.encoded { _ = bundle.sendInput(encoded) }
+		guard let hid else { return }
+		hidSequence &+= 1
+		hidCounter &+= 1
+		let sample = NvstSonyPadSample(buttons: latest.buttons, leftTrigger: latest.leftTrigger,
+			rightTrigger: latest.rightTrigger, leftX: latest.leftX, leftY: latest.leftY,
+			rightX: latest.rightX, rightY: latest.rightY, touchpadPressed: latest.touchpadPressed)
+		let report = hid == .dualSense
+			? NvstSonyHidReport.dualSense(sample, counter: hidCounter)
+			: NvstSonyHidReport.dualShock4(sample, counter: hidCounter)
+		let hidReport = NvstHidPassthrough.Report(deviceId: NvstSonyHidReport.deviceId(),
+			kind: hid == .dualShock4 ? NvstSonyHidReport.dualShock4Interface : 0,
+			reportType: 1, data: report)
+		let command = hidReport.command(sequence: hidSequence, timestampMicroseconds: clock.elapsedMicroseconds())
+		if let encoded = try? command.encoded { _ = bundle.sendInput(encoded) }
 	}
+
+	/// HID only when the seat advertised that controller type. Otherwise the sample stays on XInput.
+	private func resolvedHidRoute() -> NVSTInputRoute? {
+		switch route {
+		case .xinput: return nil
+		case .dualShock4: return capability?.supportsDualShock4 == true ? .dualShock4 : nil
+		case .dualSense: return capability?.supportsDualSense == true ? .dualSense : nil
+		}
+	}
+
+	private func attachHid(_ route: NVSTInputRoute) {
+		guard let clock else { return }
+		let product = route == .dualSense ? NvstSonyHidReport.dualSenseProduct : NvstSonyHidReport.dualShock4Product
+		let event = NvstHidPassthrough.ChangeEvent(deviceId: NvstSonyHidReport.deviceId(), change: .added,
+			vendorId: NvstSonyHidReport.sonyVendor, productId: product)
+		transmitRemote(event.packet)
+	}
+
+	private func detachHid() {
+		guard let attachedHid, attachedHid != .xinput, clock != nil else { return }
+		let product = attachedHid == .dualSense ? NvstSonyHidReport.dualSenseProduct : NvstSonyHidReport.dualShock4Product
+		let event = NvstHidPassthrough.ChangeEvent(deviceId: NvstSonyHidReport.deviceId(), change: .removed,
+			vendorId: NvstSonyHidReport.sonyVendor, productId: product)
+		transmitRemote(event.packet)
+	}
+}
+
+/// How this sample should reach the seat.
+public enum NVSTInputRoute: Equatable, Sendable {
+	case xinput
+	case dualShock4
+	case dualSense
 }
 
 // MARK: - Runner
@@ -528,7 +631,9 @@ struct NVSTRunnerEvents: Sendable {
 	let stats: @Sendable (NVSTStats) -> Void
 	let ended: @Sendable (NVSTEnd) -> Void
 	let bundleChanged: @Sendable (NvstNativeBundle?) -> Void
-	let inputActivated: @Sendable (NvstNativeBundle, NvstSessionClock) -> Void
+	let inputActivated: @Sendable (NvstNativeBundle, NvstSessionClock, NvstHidPassthrough.SeatCapability?) -> Void
+	let prepareHid: @Sendable (NvstHidPassthrough.SeatCapability?) -> UInt16
+	let noteDescriptor: @Sendable (UInt16) -> Void
 }
 
 private struct NVSTVideoLiveness {
@@ -648,6 +753,10 @@ actor NVSTRunner {
 			}
 			let haptics = events.haptics
 			nativeBundle.onHapticEvents = { events in haptics(events) }
+			nativeBundle.onHidOutput = { [weak self] report in
+				guard let rumble = NvstHidPassthrough.rumble(from: report) else { return }
+				self?.onRumble?(rumble.low, rumble.high)
+			}
 			// Only when the rig offered mic carriage on the bundle, or ANNOUNCE would claim one it never asked for.
 			// Starts muted; setMicrophoneLive opens it.
 			let microphone = config.microphone && microphoneOffered
@@ -781,9 +890,11 @@ actor NVSTRunner {
 	private func activateInput() {
 		guard !stopped, !activatedInput, let bundle, bundle.isInputReady else { return }
 		activatedInput = true
-		let bitmap = NvstGamepadPacket.connectedBitmap
 		_ = bundle.sendControl(NvstInputActivation.enableInput(counter: 1, isEnabled: false))
+		let capability = rtsp?.hidCapability
+		let bitmap = events.prepareHid(capability)
 		_ = bundle.sendControl(NvstInputActivation.deviceDescriptor(timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: bitmap))
+		events.noteDescriptor(bitmap)
 		_ = bundle.sendControl(NvstInputActivation.mouseCursorCapture(isEnabled: true))
 		_ = bundle.sendControl(NvstInputActivation.mimicRemoteCursor(isEnabled: true))
 		_ = bundle.sendControl(.windowStateChange()); _ = bundle.sendControl(.systemStateChange())
@@ -791,7 +902,7 @@ actor NVSTRunner {
 		let haptics = NvstRemoteInput.framed(NvstRemoteInput.hapticsState(enabled: true),
 			framing: .enveloped, sequence: 0, timestampMicroseconds: clock.elapsedMicroseconds())
 		_ = bundle.sendControl(NvstControlCommand(code: .remoteInput, payload: haptics))
-		events.inputActivated(bundle, clock)
+		events.inputActivated(bundle, clock, capability)
 	}
 
 	func requestKeyframe() {

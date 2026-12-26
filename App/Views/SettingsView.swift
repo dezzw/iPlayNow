@@ -103,6 +103,7 @@ private extension StreamSettings {
 		guard virtualControls != .never else { return Self.summary([virtualControls.label, mouse]) }
 		return Self.summary([
 			virtualControls.label,
+			virtualLayout.label,
 			mouse,
 			controlsSize.label,
 			"\(Int((controlsOpacity * 100).rounded()))%",
@@ -457,6 +458,7 @@ private struct VirtualControlsSettingsPage: View {
 			.picker("show", $settings.virtualControls, VirtualControlsMode.allCases)]
 		guard settings.virtualControls != .never else { return rows }
 		rows += [
+			.picker("layout", $settings.virtualLayout, VirtualControlsLayout.allCases),
 			.picker("size", $settings.controlsSize, ControlsSize.allCases),
 			.slider("opacity", $settings.controlsOpacity, 0.2...1, step: 0.05),
 			.toggle("fixedSticks", $settings.fixedSticks),
@@ -483,6 +485,14 @@ private struct VirtualControlsSettingsPage: View {
 			}
 
 			if settings.virtualControls != .never {
+				Section {
+					Picker("Layout", selection: $settings.virtualLayout) {
+						ForEach(VirtualControlsLayout.allCases) { Text($0.label).tag($0) }
+					}
+					.gamepadRow("layout")
+				} footer: {
+					Text("Xbox is the default. PlayStation changes the on-screen buttons to Cross, Circle, Square, Triangle, L1, R1, L2 and R2. With no controller connected, PlayStation is sent as a DualSense. A connected Xbox, Backbone or other controller still goes through as Xbox.")
+				}
 				Section {
 					Picker("Size", selection: $settings.controlsSize) {
 						ForEach(ControlsSize.allCases) { Text($0.label).tag($0) }

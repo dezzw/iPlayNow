@@ -4,9 +4,10 @@
 
 Settings › Virtual controls.
 
-An Xbox layout with coloured A, B, X and Y buttons.
+An Xbox layout with coloured A, B, X and Y buttons, or a PlayStation layout.
 
 - **Show virtual controls:** Auto shows them only when no supported controller is connected. Always show and Never show ignore the controller.
+- **Layout:** Xbox (the default) or PlayStation. PlayStation changes the on-screen buttons to Cross, Circle, Square, Triangle, L1, R1, L2, R2, Create and Options. With no controller connected, the PlayStation layout is sent as a DualSense when GeForce NOW allows it, and as Xbox otherwise. A connected Xbox controller, Backbone or other non-PlayStation controller is still sent as Xbox, even if the PlayStation layout is selected and the virtual buttons are showing. A connected DualShock 4 or DualSense keeps its own PlayStation report, and the virtual buttons are added to that controller.
 - **Size:** Small, Medium or Large.
 - **Opacity:** from 20% to 100%.
 - **Fixed sticks:** sticks normally start wherever your thumb lands in the lower half. Fixed sticks stay in one spot on each side instead.

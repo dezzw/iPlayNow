@@ -328,7 +328,7 @@ public final class NVSTStream: @unchecked Sendable {
 			},
 			prepareHid: { [weak self] capability in
 				self?.state.withLock { $0.hidCapability = capability }
-				NVSTDiagnosticLog.notice("hid capability mask=\(capability.map { String($0.raw, radix: 16) } ?? "none") helperSupportsDualShock4=\(capability?.supportsDualShock4 ?? false) helperSupportsDualSense=\(capability?.supportsDualSense ?? false) bitsUnverified=yes")
+				NVSTDiagnosticLog.notice("hid capability mask=\(capability.map { String($0.raw, radix: 16) } ?? "none") helperSupportsDualShock=\(capability?.supportsDualShock4 ?? false) helperSupportsDualSense=\(capability?.supportsDualSense ?? false) bitsUnverified=yes")
 				self?.input.setCapability(capability)
 				return self?.input.descriptorBitmap() ?? NvstGamepadPacket.connectedBitmap
 			},

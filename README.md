@@ -42,7 +42,7 @@ The highlights are below. The [guides](https://reefbarman.github.io/iPlayNow/) (
 
 ## Install
 
-iPlayNow isn't on the App Store. You install the `.ipa` from [Releases](https://github.com/reefbarman/iPlayNow/releases) yourself with a sideloading tool, signed with your own Apple ID. A free Apple ID is enough because the app needs no special permissions. Free-account apps expire after 7 days unless they're refreshed, which SideStore and AltStore do in the background.
+iPlayNow isn't on the App Store. You install the `.ipa` from [Releases](https://github.com/dezzw/iPlayNow/releases) yourself with a sideloading tool, signed with your own Apple ID. A free Apple ID is enough because the app needs no special permissions. Free-account apps expire after 7 days unless they're refreshed, which SideStore and AltStore do in the background.
 
 **SideStore or AltStore (recommended, gets updates):** add this source, then install iPlayNow from it:
 
@@ -69,7 +69,7 @@ Needs a Mac with Xcode 16 or later and Homebrew.
 
 ```sh
 brew install xcodegen
-git clone https://github.com/reefbarman/iPlayNow.git
+git clone https://github.com/dezzw/iPlayNow.git
 cd iPlayNow
 scripts/prepare-frameworks.sh                            # -> Frameworks/OpenSSL and usrsctp xcframeworks
 cp Config/Local.xcconfig.example Config/Local.xcconfig  # set your team ID and a bundle ID

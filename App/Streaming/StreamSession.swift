@@ -90,6 +90,8 @@ final class StreamSession {
 	/// Whether the on-screen controls are visible. The PlayStation virtual layout reports as DualSense only then.
 	@ObservationIgnored var virtualControlsVisible = false
 	@ObservationIgnored private var lastLoggedInputRoute: NVSTInputRoute?
+	@ObservationIgnored private var lastLoggedControllerSupport: String?
+	@ObservationIgnored private var lastLoggedVirtualMerge: String?
 	@ObservationIgnored private var guideRelease: DispatchWorkItem?
 	@ObservationIgnored private var gyroStick = GyroStick()
 	/// Where gyro aiming is pushing the right stick, on top of the sticks themselves
@@ -355,6 +357,9 @@ final class StreamSession {
 		audio.stop()
 		stream?.stop()
 		stream = nil
+		lastLoggedInputRoute = nil
+		lastLoggedControllerSupport = nil
+		lastLoggedVirtualMerge = nil
 		input.feedback.reset()
 		UIApplication.shared.isIdleTimerDisabled = false
 	}
@@ -466,6 +471,7 @@ final class StreamSession {
 				log.notice("input route chosen \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public)")
 				lastLoggedInputRoute = route
 			}
+			logControllerSupport(route: route, virtualActive: false, mergedIntoPhysical: false)
 			stream.send(NVSTGamepad(), route: route)
 			return
 		}
@@ -485,7 +491,26 @@ final class StreamSession {
 			log.notice("input route chosen \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public)")
 			lastLoggedInputRoute = route
 		}
+		let virtualActive = virtualPad.buttons != 0 || virtualPad.leftTrigger != 0 || virtualPad.rightTrigger != 0
+			|| virtualPad.leftStick != nil || virtualPad.rightStick != nil
+		let mergedIntoPhysical = controllerKind != .none && virtualActive
+		logControllerSupport(route: route, virtualActive: virtualActive, mergedIntoPhysical: mergedIntoPhysical)
 		stream.send(pad, route: route)
+	}
+
+	/// Records controller support state. Logging only: routing still uses `inputRoute()`.
+	private func logControllerSupport(route: NVSTInputRoute, virtualActive: Bool, mergedIntoPhysical: Bool) {
+		let hidRequested = route == .dualSense || route == .dualShock4
+		let support = "kind=\(String(describing: controllerKind)) layout=\(settings.virtualLayout.rawValue) virtualVisible=\(virtualControlsVisible) requested=\(String(describing: route)) virtualActive=\(virtualActive) mergedIntoPhysical=\(mergedIntoPhysical) inputHeld=\(inputHeld)"
+		if lastLoggedControllerSupport != support {
+			log.notice("controller support \(support, privacy: .public)")
+			lastLoggedControllerSupport = support
+		}
+		let merge = "mergedIntoPhysical=\(mergedIntoPhysical) physicalKind=\(String(describing: controllerKind)) virtualActive=\(virtualActive) requested=\(String(describing: route)) hidRequested=\(hidRequested) mergedIntoPhysicalHidRequest=\(mergedIntoPhysical && hidRequested)"
+		if lastLoggedVirtualMerge != merge {
+			log.notice("virtual merge \(merge, privacy: .public)")
+			lastLoggedVirtualMerge = merge
+		}
 	}
 
 	/// Physical PlayStation pads use HID. A physical Xbox, Backbone, MFi or unknown pad stays on XInput

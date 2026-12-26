@@ -572,6 +572,7 @@ final class NVSTInputGate: @unchecked Sendable {
 			heldButtons.removeAll()
 			announcedBitmap = nil
 			attachedHid = nil
+			lastLoggedRoute = nil
 			bundle = nil
 			clock = nil
 		}
@@ -598,6 +599,8 @@ final class NVSTInputGate: @unchecked Sendable {
 			detachHid()
 			if let hid { attachHid(hid) }
 			attachedHid = hid
+			let product = hid.map { $0 == .dualSense ? NvstSonyHidReport.dualSenseProduct : NvstSonyHidReport.dualShock4Product }
+			routeLog.notice("hid device attached=\(hid.map(String.init(describing:)) ?? "none", privacy: .public) product=\(product.map { String($0, radix: 16) } ?? "none", privacy: .public) deviceId=\(NvstSonyHidReport.deviceId(), privacy: .public) fellBackToXInput=\(fellBack, privacy: .public)")
 		}
 		sequence &+= 1
 		let packet = NvstGamepadPacket(sequence: sequence, timestampMicroseconds: clock.elapsedMicroseconds(),

@@ -30,11 +30,13 @@ public enum NVSTDiagnosticLog {
 		lock.unlock()
 	}
 
-	/// Monotonic stamp that survives Share diagnostics redaction. Seconds and the nanosecond
-	/// remainder are separate, so neither is a 12-digit hex-like token.
+	/// Monotonic stamp that survives Share diagnostics redaction. Seconds and nanoseconds are
+	/// separate decimal fields, so the export does not see one 16-character base64-like run.
 	public static func monoStamp() -> String {
 		let ns = DispatchTime.now().uptimeNanoseconds
-		return "monoNs=\(ns / 1_000_000_000)s\(ns % 1_000_000_000)ns"
+		let seconds = ns / 1_000_000_000
+		let nanos = ns % 1_000_000_000
+		return "monoSec=\(seconds) monoNano=\(String(format: "%09llu", nanos))"
 	}
 
 	/// Oldest first. Any thread.

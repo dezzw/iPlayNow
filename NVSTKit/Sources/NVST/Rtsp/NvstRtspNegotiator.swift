@@ -697,8 +697,19 @@ extension NvstRtspNegotiator {
                 let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard line.range(of: "ri.hidDeviceMask", options: .caseInsensitive) != nil else { continue }
                 found = true
-                let raw = line.split(separator: ":", maxSplits: 1).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-                let safeRaw = raw.count <= 16 && raw.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) }) ? raw : "unlogged"
+                let safeRaw: String
+                if let colon = line.firstIndex(of: ":") {
+                    let raw = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                    if raw.isEmpty {
+                        safeRaw = "empty"
+                    } else if raw.count <= 16 && raw.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) }) {
+                        safeRaw = raw
+                    } else {
+                        safeRaw = "unlogged"
+                    }
+                } else {
+                    safeRaw = "omitted"
+                }
                 NVSTDiagnosticLog.notice("describe hidDeviceMaskPresent=yes hidDeviceMaskSection=\(section) hidDeviceMaskRaw=\(safeRaw) \(NVSTDiagnosticLog.monoStamp())")
             }
         }

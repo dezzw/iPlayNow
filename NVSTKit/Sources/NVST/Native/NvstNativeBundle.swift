@@ -546,6 +546,10 @@ public final class NvstNativeBundle: @unchecked Sendable {
             onHidOutput?(hid)
             return
         }
+        // iPlayNow: log the host answer to a HID device change. This does not change routing.
+        if let change = NvstHidPassthrough.ChangeResponse.parse(command) {
+            NVSTDiagnosticLog.notice("hid change ack event=0x1a deviceId=\(change.deviceId) status=\(change.status) field=\(change.field) requestId=\(change.requestId) \(NVSTDiagnosticLog.monoStamp())")
+        }
         // iPlayNow: a 0x206 payload that starts as a HID event but does not parse is logged and
         // then left on the existing fall-through path.
         if command.code == .remoteInput, command.payload.count >= 4 {

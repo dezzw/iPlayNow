@@ -547,7 +547,10 @@ final class NVSTInputGate: @unchecked Sendable {
 	private var latest = NVSTGamepad()
 	private var route = NVSTInputRoute.xinput
 	private var capability: NvstHidPassthrough.SeatCapability?
+	private var capabilityApplied = false
+	private var teardownNeutralSend = false
 	private var lastLoggedRoute: String?
+	private var lastLoggedSendDecision: String?
 	private var lastLoggedSentInput: String?
 	private var sequence: UInt16 = 0
 	private var hidSequence: UInt16 = 0
@@ -557,7 +560,10 @@ final class NVSTInputGate: @unchecked Sendable {
 	private var heldButtons: Set<NVSTMouseButton> = []
 
 	func setCapability(_ capability: NvstHidPassthrough.SeatCapability?) {
-		queue.sync { self.capability = capability }
+		queue.sync {
+			self.capability = capability
+			self.capabilityApplied = true
+		}
 	}
 
 	func descriptorBitmap() -> UInt16 {
@@ -607,7 +613,9 @@ final class NVSTInputGate: @unchecked Sendable {
 			if sendingNeutral, bundle != nil {
 				latest = NVSTGamepad()
 				route = .xinput
+				teardownNeutralSend = true
 				transmit()
+				teardownNeutralSend = false
 				detachHid()
 				for button in heldButtons {
 					transmitRemote(NvstRemoteInput.mouseButton(button.wire, isPressed: false))
@@ -618,6 +626,8 @@ final class NVSTInputGate: @unchecked Sendable {
 			attachedHid = nil
 			lastLoggedRoute = nil
 			lastLoggedSentInput = nil
+			lastLoggedSendDecision = nil
+			capabilityApplied = false
 			bundle = nil
 			clock = nil
 		}
@@ -665,8 +675,14 @@ final class NVSTInputGate: @unchecked Sendable {
 			rightStickX: hid == nil ? latest.rightX : 0,
 			rightStickY: hid == nil ? latest.rightY : 0,
 			connectedBitmap: bitmap)
-		if let encoded = try? packet.command.encoded { _ = bundle.sendInput(encoded) }
+		var xinputSendCalled = false
+		var xinputSendReturned = "notCalled"
+		if let encoded = try? packet.command.encoded {
+			xinputSendCalled = true
+			xinputSendReturned = bundle.sendInput(encoded) ? "true" : "false"
+		}
 		guard let hid else {
+			logSendDecision(hid: nil, bitmap: packet.connectedBitmap, xinputSendCalled: xinputSendCalled, xinputSendReturned: xinputSendReturned, hidSendCalled: false, hidSendReturned: "notCalled")
 			logSentInput(sent: true, path: "xinput", resolved: "xinput", fellBack: fellBack, xinput: packet, hidReport: nil)
 			return
 		}
@@ -682,8 +698,29 @@ final class NVSTInputGate: @unchecked Sendable {
 			kind: hid == .dualShock4 ? NvstSonyHidReport.dualShock4Interface : 0,
 			reportType: 1, data: report)
 		let command = hidReport.command(sequence: hidSequence, timestampMicroseconds: clock.elapsedMicroseconds())
-		if let encoded = try? command.encoded { _ = bundle.sendInput(encoded) }
+		var hidSendCalled = false
+		var hidSendReturned = "notCalled"
+		if let encoded = try? command.encoded {
+			hidSendCalled = true
+			hidSendReturned = bundle.sendInput(encoded) ? "true" : "false"
+		}
+		logSendDecision(hid: hid, bitmap: packet.connectedBitmap, xinputSendCalled: xinputSendCalled, xinputSendReturned: xinputSendReturned, hidSendCalled: hidSendCalled, hidSendReturned: hidSendReturned)
 		logSentInput(sent: true, path: "hid", resolved: String(describing: hid), fellBack: fellBack, xinput: packet, hidReport: report)
+	}
+
+	/// Records why this send happened and the real `sendInput` results. Logging only.
+	private func logSendDecision(hid: NVSTInputRoute?, bitmap: UInt16, xinputSendCalled: Bool, xinputSendReturned: String, hidSendCalled: Bool, hidSendReturned: String) {
+		var reasons: [String] = []
+		if teardownNeutralSend { reasons.append("teardownNeutral") }
+		if route != .xinput, capability == nil { reasons.append("capabilityUnknown") }
+		if route == .dualShock4, let capability, !capability.supportsDualShock4 { reasons.append("serverDisallowedHid") }
+		if route == .dualSense, let capability, !capability.supportsDualSense { reasons.append("serverDisallowedHid") }
+		if hid != nil { reasons.append("hidCompanionZeroXInput") }
+		let reasonText = reasons.isEmpty ? "none" : reasons.joined(separator: "+")
+		let line = "input send decision reasons=\(reasonText) requested=\(route) capabilityApplied=\(capabilityApplied ? "yes" : "no") mask=\(capability.map { String($0.raw, radix: 16) } ?? "none") xinputSendCalled=\(xinputSendCalled ? "yes" : "no") xinputSendReturned=\(xinputSendReturned) xinputConnectedBitmap=0x\(String(bitmap, radix: 16)) hidSendCalled=\(hidSendCalled ? "yes" : "no") hidSendReturned=\(hidSendReturned) sendInputReturns=Bool"
+		guard line != lastLoggedSendDecision else { return }
+		lastLoggedSendDecision = line
+		NVSTDiagnosticLog.notice("\(line) \(NVSTDiagnosticLog.monoStamp())")
 	}
 
 	/// Records the pad the gate received and the XInput sample or HID report that was sent.

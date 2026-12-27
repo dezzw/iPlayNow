@@ -743,6 +743,8 @@ actor NVSTRunner {
 	private var keepalive: Task<Void, Never>?
 	private var qos: Task<Void, Never>?
 	private var activatedInput = false
+	/// Input activated while `rtsp` was still unset, so the capability read then was not the seat's.
+	private var activatedBeforeRtsp = false
 	private var qosSequence: UInt32 = 0
 	private var lastQosBytes: UInt64 = 0
 	private var lastDelay: UInt32 = 0
@@ -781,6 +783,7 @@ actor NVSTRunner {
 			}
 			rtsp = negotiated
 			NVSTDiagnosticLog.notice("hid timing event=rtspAssigned capabilityEmpty=\(negotiated.hidCapability == nil ? "yes" : "no") \(NVSTDiagnosticLog.monoStamp())")
+			applyHidCapabilityAfterRtsp()
 			if let preparationError { throw preparationError }
 			videoLiveness = NVSTVideoLiveness(now: DispatchTime.now().uptimeNanoseconds)
 			sampling = Task { [weak self] in
@@ -843,7 +846,7 @@ actor NVSTRunner {
 		if bundle != nil { events.bundleChanged(nil) }
 		bundle?.close(); bundle = nil
 		keepalive?.cancel(); keepalive = nil; qos?.cancel(); qos = nil
-		feedback.stop(); activatedInput = false
+		feedback.stop(); activatedInput = false; activatedBeforeRtsp = false
 		preparationError = nil; lastQosBytes = 0; lastDelay = 0; qosSequence = 0
 		lastKeyframeRequestAt = nil; lastRtpStatsFrame = 0; lastControlStatsAt = nil
 
@@ -953,6 +956,7 @@ actor NVSTRunner {
 		activatedInput = true
 		_ = bundle.sendControl(NvstInputActivation.enableInput(counter: 1, isEnabled: false))
 		let rtspAssigned = rtsp != nil
+		if !rtspAssigned { activatedBeforeRtsp = true }
 		let capability = rtsp?.hidCapability
 		NVSTDiagnosticLog.notice("hid timing event=activateInput rtspAssigned=\(rtspAssigned ? "yes" : "no") capabilityEmpty=\(capability == nil ? "yes" : "no") readRtspBeforeAssign=\(rtspAssigned ? "no" : "yes") \(NVSTDiagnosticLog.monoStamp())")
 		let bitmap = events.prepareHid(capability)
@@ -965,6 +969,18 @@ actor NVSTRunner {
 		let haptics = NvstRemoteInput.framed(NvstRemoteInput.hapticsState(enabled: true),
 			framing: .enveloped, sequence: 0, timestampMicroseconds: clock.elapsedMicroseconds())
 		_ = bundle.sendControl(NvstControlCommand(code: .remoteInput, payload: haptics))
+		events.inputActivated(bundle, clock, capability)
+	}
+
+	/// Input can activate before `negotiate()` returns and `rtsp` is stored. That activation saved an
+	/// empty capability and sent the matching descriptor. Once the session is stored, read the seat
+	/// capability again and let the input gate send the descriptor and reports for the real route.
+	/// A capability that is still absent after the session is stored keeps the existing fallback.
+	private func applyHidCapabilityAfterRtsp() {
+		guard activatedInput, activatedBeforeRtsp, let bundle, bundle.isInputReady else { return }
+		activatedBeforeRtsp = false
+		let capability = rtsp?.hidCapability
+		_ = events.prepareHid(capability)
 		events.inputActivated(bundle, clock, capability)
 	}
 

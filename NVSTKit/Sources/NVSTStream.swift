@@ -312,6 +312,7 @@ public final class NVSTStream: @unchecked Sendable {
 		NVSTRunnerEvents(
 			frame: { [weak self] buffer in self?.onFrame?(buffer) },
 			haptics: { [weak self] events in self?.handleHaptics(events) },
+			hidOutput: { [weak self] report in self?.handleHidOutput(report) },
 			stats: { [weak self] stats in self?.onStats?(stats) },
 			ended: { [weak self] end in self?.finish(end) },
 			bundleChanged: { [weak self] bundle in
@@ -376,6 +377,16 @@ public final class NVSTStream: @unchecked Sendable {
 			NVSTDiagnosticLog.notice("rumble callback source=pulse-stop low=0 high=0 generation=\(generation) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(self.routeSummary())")
 			self.onRumble?(0, 0)
 		}
+	}
+
+	private func handleHidOutput(_ report: NvstHidPassthrough.Report) {
+		guard let rumble = NvstHidPassthrough.rumble(from: report) else {
+			NVSTDiagnosticLog.notice("hid output did not call onRumble deviceId=\(report.deviceId) reportType=\(report.reportType) length=\(report.data.count)")
+			return
+		}
+		state.withLock { $0.lastPlayedRumble = "hid-output" }
+		NVSTDiagnosticLog.notice("rumble callback source=hid-output low=\(rumble.low) high=\(rumble.high) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(routeSummary())")
+		onRumble?(rumble.low, rumble.high)
 	}
 
 	// MARK: - Audio pump
@@ -678,6 +689,7 @@ public enum NVSTInputRoute: Equatable, Sendable {
 struct NVSTRunnerEvents: Sendable {
 	let frame: @Sendable (CVPixelBuffer) -> Void
 	let haptics: @Sendable ([NvstHapticEvent]) -> Void
+	let hidOutput: @Sendable (NvstHidPassthrough.Report) -> Void
 	let stats: @Sendable (NVSTStats) -> Void
 	let ended: @Sendable (NVSTEnd) -> Void
 	let bundleChanged: @Sendable (NvstNativeBundle?) -> Void
@@ -803,15 +815,8 @@ actor NVSTRunner {
 			}
 			let haptics = events.haptics
 			nativeBundle.onHapticEvents = { events in haptics(events) }
-			nativeBundle.onHidOutput = { [weak self] report in
-				guard let rumble = NvstHidPassthrough.rumble(from: report) else {
-					NVSTDiagnosticLog.notice("hid output did not call onRumble deviceId=\(report.deviceId) reportType=\(report.reportType) length=\(report.data.count)")
-					return
-				}
-				self?.state.withLock { $0.lastPlayedRumble = "hid-output" }
-				NVSTDiagnosticLog.notice("rumble callback source=hid-output low=\(rumble.low) high=\(rumble.high) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(self?.routeSummary() ?? "unknown")")
-				self?.onRumble?(rumble.low, rumble.high)
-			}
+			let hidOutput = events.hidOutput
+			nativeBundle.onHidOutput = { report in hidOutput(report) }
 			// Only when the rig offered mic carriage on the bundle, or ANNOUNCE would claim one it never asked for.
 			// Starts muted; setMicrophoneLive opens it.
 			let microphone = config.microphone && microphoneOffered

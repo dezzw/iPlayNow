@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import os
 
@@ -27,6 +28,13 @@ public enum NVSTDiagnosticLog {
 			start = (start + 1) % capacity
 		}
 		lock.unlock()
+	}
+
+	/// Monotonic stamp that survives Share diagnostics redaction. Seconds and the nanosecond
+	/// remainder are separate, so neither is a 12-digit hex-like token.
+	public static func monoStamp() -> String {
+		let ns = DispatchTime.now().uptimeNanoseconds
+		return "monoNs=\(ns / 1_000_000_000)s\(ns % 1_000_000_000)ns"
 	}
 
 	/// Oldest first. Any thread.

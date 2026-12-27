@@ -780,6 +780,7 @@ actor NVSTRunner {
 				throw CancellationError()
 			}
 			rtsp = negotiated
+			NVSTDiagnosticLog.notice("hid timing event=rtspAssigned capabilityEmpty=\(negotiated.hidCapability == nil ? "yes" : "no") \(NVSTDiagnosticLog.monoStamp())")
 			if let preparationError { throw preparationError }
 			videoLiveness = NVSTVideoLiveness(now: DispatchTime.now().uptimeNanoseconds)
 			sampling = Task { [weak self] in
@@ -951,7 +952,9 @@ actor NVSTRunner {
 		guard !stopped, !activatedInput, let bundle, bundle.isInputReady else { return }
 		activatedInput = true
 		_ = bundle.sendControl(NvstInputActivation.enableInput(counter: 1, isEnabled: false))
+		let rtspAssigned = rtsp != nil
 		let capability = rtsp?.hidCapability
+		NVSTDiagnosticLog.notice("hid timing event=activateInput rtspAssigned=\(rtspAssigned ? "yes" : "no") capabilityEmpty=\(capability == nil ? "yes" : "no") readRtspBeforeAssign=\(rtspAssigned ? "no" : "yes") \(NVSTDiagnosticLog.monoStamp())")
 		let bitmap = events.prepareHid(capability)
 		_ = bundle.sendControl(NvstInputActivation.deviceDescriptor(timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: bitmap))
 		events.noteDescriptor(bitmap)

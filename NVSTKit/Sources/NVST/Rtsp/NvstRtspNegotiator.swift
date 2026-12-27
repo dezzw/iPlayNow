@@ -365,6 +365,9 @@ extension NvstRtspNegotiator {
             microphoneOfferedOnBundle: microphoneOfferedOnBundle
         )
         logger?("NVST DESCRIBE ok (session=\(sessionIdentifier), videoControl=\(videoControl), hmac=\(described.hmacSeed != nil), describedKey=\(describedKey != nil), official=\(officialCloudPath)\(advertisesCloudPath && input.forcesLegacyPath ? " (cloud path advertised, legacy forced)" : ""), pingVersion=\(describedPingVersion ?? "absent"), micOnBundleOffered=\(microphoneOfferedOnBundle), remoteFingerprintBytes=\(described.remoteFingerprint?.count ?? 0))")
+        // iPlayNow: log only hidDeviceMask lines and section boundaries. The DESCRIBE body can
+        // carry session keys, so the full body is not written.
+        Self.logHidDeviceMask(in: body)
         // The seat's audio/mic configuration is otherwise invisible after the fact: the bundle mic
         // work needs to know what the seat says about redundancy, payload types and mic framing,
         // so the audio-relevant DESCRIBE attributes go to the diagnostic log verbatim.
@@ -680,5 +683,27 @@ extension NvstRtspNegotiator {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { line in !line.isEmpty && markers.contains(where: line.contains) }
         return Array(lines.prefix(160))
+    }
+
+    /// iPlayNow: records whether this DESCRIBE body carries `ri.hidDeviceMask`, the raw value,
+    /// and whether that line sits in main, features, or the offer after `||`. Other SDP lines
+    /// are not logged.
+    static func logHidDeviceMask(in body: String) {
+        let sections = NvstRtspSdp.describeSections(body)
+        NVSTDiagnosticLog.notice("describe section boundary hasMainSep=\(body.contains(";;") ? "yes" : "no") hasOfferSep=\(body.contains("||") ? "yes" : "no") mainChars=\(sections.main.count) featuresChars=\(sections.features.count) offerChars=\(sections.offer.count) \(NVSTDiagnosticLog.monoStamp())")
+        var found = false
+        for (section, text) in [("main", sections.main), ("features", sections.features), ("offer", sections.offer)] {
+            for rawLine in text.components(separatedBy: .newlines) {
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard line.range(of: "ri.hidDeviceMask", options: .caseInsensitive) != nil else { continue }
+                found = true
+                let raw = line.split(separator: ":", maxSplits: 1).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+                let safeRaw = raw.count <= 16 && raw.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) }) ? raw : "unlogged"
+                NVSTDiagnosticLog.notice("describe hidDeviceMaskPresent=yes hidDeviceMaskSection=\(section) hidDeviceMaskRaw=\(safeRaw) \(NVSTDiagnosticLog.monoStamp())")
+            }
+        }
+        if !found {
+            NVSTDiagnosticLog.notice("describe hidDeviceMaskPresent=no hidDeviceMaskSection=none hidDeviceMaskRaw=none \(NVSTDiagnosticLog.monoStamp())")
+        }
     }
 }

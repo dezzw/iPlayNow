@@ -510,6 +510,8 @@ public final class NvstNativeBundle: @unchecked Sendable {
         if let version = NvstRemoteInput.protocolVersion(in: message.payload), inputProtocolVersion == nil {
             inputProtocolVersion = version
             logger?("NVST native bundle input protocol version \(version)")
+            // iPlayNow: timestamp only. Activation order is unchanged.
+            NVSTDiagnosticLog.notice("hid timing event=inputProtocol version=\(version) \(NVSTDiagnosticLog.monoStamp())")
             onInputProtocolNegotiated?(version)
         }
         let (commands, _) = NvstControlCommand.parse(message.payload)

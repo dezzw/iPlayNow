@@ -92,6 +92,8 @@ final class StreamSession {
 	@ObservationIgnored private var lastLoggedInputRoute: NVSTInputRoute?
 	@ObservationIgnored private var lastLoggedControllerSupport: String?
 	@ObservationIgnored private var lastLoggedVirtualMerge: String?
+	@ObservationIgnored private var lastLoggedVirtualInput: String?
+	@ObservationIgnored private var lastLoggedMergedInput: String?
 	@ObservationIgnored private var guideRelease: DispatchWorkItem?
 	@ObservationIgnored private var gyroStick = GyroStick()
 	/// Where gyro aiming is pushing the right stick, on top of the sticks themselves
@@ -360,6 +362,8 @@ final class StreamSession {
 		lastLoggedInputRoute = nil
 		lastLoggedControllerSupport = nil
 		lastLoggedVirtualMerge = nil
+		lastLoggedVirtualInput = nil
+		lastLoggedMergedInput = nil
 		input.feedback.reset()
 		UIApplication.shared.isIdleTimerDisabled = false
 	}
@@ -472,6 +476,7 @@ final class StreamSession {
 				lastLoggedInputRoute = route
 			}
 			logControllerSupport(route: route, virtualActive: false, virtualMergedIntoPhysicalSample: false)
+			logMergedInput(NVSTGamepad(), route: route, held: true)
 			stream.send(NVSTGamepad(), route: route)
 			return
 		}
@@ -495,7 +500,18 @@ final class StreamSession {
 			|| virtualPad.leftStick != nil || virtualPad.rightStick != nil
 		let virtualMergedIntoPhysicalSample = controllerKind != .none && virtualActive
 		logControllerSupport(route: route, virtualActive: virtualActive, virtualMergedIntoPhysicalSample: virtualMergedIntoPhysicalSample)
+		logMergedInput(pad, route: route, held: false)
 		stream.send(pad, route: route)
+	}
+
+	/// Records the merged pad handed to the stream. Logging only: `sendPad` still sends the same sample.
+	private func logMergedInput(_ pad: NVSTGamepad, route: NVSTInputRoute, held: Bool) {
+		let gyroX = Int((gyroStickPosition.x * 32767).rounded())
+		let gyroY = Int((gyroStickPosition.y * 32767).rounded())
+		let line = "input merged held=\(held ? "yes" : "no") requested=\(String(describing: route)) physical \(physicalPad.diagnosticSummary()) virtualButtons=0x\(String(format: "%04x", virtualPad.buttons)) virtualLeftTrigger=\(virtualPad.leftTrigger) virtualRightTrigger=\(virtualPad.rightTrigger) virtualLeftStick=\(virtualPad.leftStick.map { "\($0.x),\($0.y)" } ?? "none") virtualRightStick=\(virtualPad.rightStick.map { "\($0.x),\($0.y)" } ?? "none") gyroRightX=\(gyroX) gyroRightY=\(gyroY) merged \(pad.diagnosticSummary())"
+		guard line != lastLoggedMergedInput else { return }
+		lastLoggedMergedInput = line
+		log.notice("\(line, privacy: .public) \(NVSTDiagnosticLog.monoStamp(), privacy: .public)")
 	}
 
 	/// Records controller support state. Logging only: routing still uses `inputRoute()`.
@@ -555,6 +571,17 @@ final class StreamSession {
 	}
 
 	func setVirtualPad(_ pad: VirtualPadState) {
+		var virtualPadSample = NVSTGamepad()
+		virtualPadSample.buttons = pad.buttons
+		virtualPadSample.leftTrigger = pad.leftTrigger
+		virtualPadSample.rightTrigger = pad.rightTrigger
+		if let stick = pad.leftStick { (virtualPadSample.leftX, virtualPadSample.leftY) = (stick.x, stick.y) }
+		if let stick = pad.rightStick { (virtualPadSample.rightX, virtualPadSample.rightY) = (stick.x, stick.y) }
+		let line = "input received source=virtual \(virtualPadSample.diagnosticSummary()) leftStickPresent=\(pad.leftStick == nil ? "no" : "yes") rightStickPresent=\(pad.rightStick == nil ? "no" : "yes")"
+		if line != lastLoggedVirtualInput {
+			lastLoggedVirtualInput = line
+			log.notice("\(line, privacy: .public) \(NVSTDiagnosticLog.monoStamp(), privacy: .public)")
+		}
 		virtualPad = pad
 		sendPad()
 	}

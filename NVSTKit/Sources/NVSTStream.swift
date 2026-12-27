@@ -67,6 +67,31 @@ public struct NVSTGamepad: Equatable, Sendable {
 	public static let b: UInt16 = 0x2000
 	public static let x: UInt16 = 0x4000
 	public static let y: UInt16 = 0x8000
+
+	/// Diagnostic text for the pad fields the stream can send. Reading this does not change the pad.
+	public func diagnosticSummary() -> String {
+		"buttons=0x\(String(format: "%04x", buttons)) pressed=\(diagnosticPressedButtons()) dpad=\(diagnosticDpad()) leftX=\(leftX) leftY=\(leftY) rightX=\(rightX) rightY=\(rightY) leftTrigger=\(leftTrigger) rightTrigger=\(rightTrigger) touchpad=\(touchpadPressed ? "yes" : "no")"
+	}
+
+	private func diagnosticDpad() -> String {
+		var parts: [String] = []
+		if buttons & Self.dpadUp != 0 { parts.append("up") }
+		if buttons & Self.dpadDown != 0 { parts.append("down") }
+		if buttons & Self.dpadLeft != 0 { parts.append("left") }
+		if buttons & Self.dpadRight != 0 { parts.append("right") }
+		return parts.isEmpty ? "none" : parts.joined(separator: "+")
+	}
+
+	private func diagnosticPressedButtons() -> String {
+		let named: [(UInt16, String)] = [
+			(Self.dpadUp, "dpadUp"), (Self.dpadDown, "dpadDown"), (Self.dpadLeft, "dpadLeft"), (Self.dpadRight, "dpadRight"),
+			(Self.start, "start"), (Self.back, "back"), (Self.leftThumb, "leftThumb"), (Self.rightThumb, "rightThumb"),
+			(Self.leftShoulder, "leftShoulder"), (Self.rightShoulder, "rightShoulder"), (Self.guide, "guide"),
+			(Self.a, "a"), (Self.b, "b"), (Self.x, "x"), (Self.y, "y"),
+		]
+		let pressed = named.compactMap { buttons & $0.0 != 0 ? $0.1 : nil }
+		return pressed.isEmpty ? "none" : pressed.joined(separator: "+")
+	}
 }
 
 public enum NVSTEnd: Sendable, Equatable {
@@ -523,6 +548,7 @@ final class NVSTInputGate: @unchecked Sendable {
 	private var route = NVSTInputRoute.xinput
 	private var capability: NvstHidPassthrough.SeatCapability?
 	private var lastLoggedRoute: String?
+	private var lastLoggedSentInput: String?
 	private var sequence: UInt16 = 0
 	private var hidSequence: UInt16 = 0
 	private var hidCounter: UInt8 = 0
@@ -591,13 +617,18 @@ final class NVSTInputGate: @unchecked Sendable {
 			announcedBitmap = nil
 			attachedHid = nil
 			lastLoggedRoute = nil
+			lastLoggedSentInput = nil
 			bundle = nil
 			clock = nil
 		}
 	}
 
 	private func transmit() {
-		guard let bundle, let clock else { return }
+		guard let bundle, let clock else {
+			let hid = resolvedHidRoute()
+			logSentInput(sent: false, path: "inactive", resolved: hid.map(String.init(describing:)) ?? "xinput", fellBack: route != .xinput && hid == nil, xinput: nil, hidReport: nil)
+			return
+		}
 		let hid = resolvedHidRoute()
 		let fellBack = route != .xinput && hid == nil
 		let routeLine = "requested=\(route) resolved=\(hid.map(String.init(describing:)) ?? "xinput") fellBackToXInput=\(fellBack) mask=\(capability.map { String($0.raw, radix: 16) } ?? "none")"
@@ -635,7 +666,10 @@ final class NVSTInputGate: @unchecked Sendable {
 			rightStickY: hid == nil ? latest.rightY : 0,
 			connectedBitmap: bitmap)
 		if let encoded = try? packet.command.encoded { _ = bundle.sendInput(encoded) }
-		guard let hid else { return }
+		guard let hid else {
+			logSentInput(sent: true, path: "xinput", resolved: "xinput", fellBack: fellBack, xinput: packet, hidReport: nil)
+			return
+		}
 		hidSequence &+= 1
 		hidCounter &+= 1
 		let sample = NvstSonyPadSample(buttons: latest.buttons, leftTrigger: latest.leftTrigger,
@@ -649,6 +683,28 @@ final class NVSTInputGate: @unchecked Sendable {
 			reportType: 1, data: report)
 		let command = hidReport.command(sequence: hidSequence, timestampMicroseconds: clock.elapsedMicroseconds())
 		if let encoded = try? command.encoded { _ = bundle.sendInput(encoded) }
+		logSentInput(sent: true, path: "hid", resolved: String(describing: hid), fellBack: fellBack, xinput: packet, hidReport: report)
+	}
+
+	/// Records the pad the gate received and the XInput sample or HID report that was sent.
+	/// Logging only: the packet and report above are unchanged.
+	private func logSentInput(sent: Bool, path: String, resolved: String, fellBack: Bool, xinput: NvstGamepadPacket?, hidReport: Data?) {
+		var line = "input sent=\(sent ? "yes" : "no") path=\(path) requested=\(route) resolved=\(resolved) fellBackToXInput=\(fellBack ? "yes" : "no") received \(latest.diagnosticSummary())"
+		if let xinput {
+			line += " xinputButtons=0x\(String(format: "%04x", xinput.buttons)) xinputLeftX=\(xinput.leftStickX) xinputLeftY=\(xinput.leftStickY) xinputRightX=\(xinput.rightStickX) xinputRightY=\(xinput.rightStickY) xinputLeftTrigger=\(xinput.leftTrigger) xinputRightTrigger=\(xinput.rightTrigger)"
+		}
+		if let hidReport {
+			let bytes = [UInt8](hidReport)
+			let faceIndex = path == "hid" && resolved == "dualSense" ? 8 : 5
+			let triggerIndex = resolved == "dualSense" ? 5 : 8
+			if bytes.count > triggerIndex + 1, bytes.count > faceIndex {
+				let face = bytes[faceIndex]
+				line += " hidLeftX=\(bytes[1]) hidLeftY=\(bytes[2]) hidRightX=\(bytes[3]) hidRightY=\(bytes[4]) hidHat=\(face & 0x0f) hidFace=0x\(String(format: "%02x", face)) hidLeftTrigger=\(bytes[triggerIndex]) hidRightTrigger=\(bytes[triggerIndex + 1])"
+			}
+		}
+		guard line != lastLoggedSentInput else { return }
+		lastLoggedSentInput = line
+		NVSTDiagnosticLog.notice("\(line) \(NVSTDiagnosticLog.monoStamp())")
 	}
 
 	/// HID only when the seat advertised that controller type. Otherwise the sample stays on XInput.

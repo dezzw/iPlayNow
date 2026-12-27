@@ -229,6 +229,9 @@ final class ControllerInput {
 		state.rightY = Self.axis(pad.rightThumbstick.yAxis.value)
 		state.touchpadPressed = touchpad
 
+		if state != lastPad {
+			log.notice("input received source=physical \(state.diagnosticSummary(), privacy: .public) \(NVSTDiagnosticLog.monoStamp(), privacy: .public)")
+		}
 		lastPad = state
 		onPad?(state)
 		updateMenuCombo(select: viewPressed, start: pad.buttonMenu.isPressed)

@@ -102,20 +102,23 @@ final class VirtualControlsOverlay: UIView {
 	private static let squareIcon = symbol("square")
 	private static let circleIcon = symbol("circle")
 	private static let crossIcon = symbol("xmark")
-	/// DualSense Create: three short lines fanning upward. Not the DualShock 4 Share mark.
+	/// DualSense Create: three short separate lines. The middle line is vertical and the
+	/// side lines slant outward. They do not meet. Not the DualShock 4 Share mark.
 	private static let createIcon: UIImage? = {
 		let size = CGSize(width: 18, height: 18)
 		let image = UIGraphicsImageRenderer(size: size).image { _ in
 			let path = UIBezierPath()
-			path.lineWidth = 1.8
+			path.lineWidth = 1.6
 			path.lineCapStyle = .round
-			let origin = CGPoint(x: 9, y: 14.5)
-			path.move(to: origin)
-			path.addLine(to: CGPoint(x: 9, y: 3.5))
-			path.move(to: origin)
-			path.addLine(to: CGPoint(x: 3.5, y: 6.5))
-			path.move(to: origin)
-			path.addLine(to: CGPoint(x: 14.5, y: 6.5))
+			// Middle line, vertical.
+			path.move(to: CGPoint(x: 9, y: 13.2))
+			path.addLine(to: CGPoint(x: 9, y: 4.2))
+			// Left line slants outward and stays clear of the middle line.
+			path.move(to: CGPoint(x: 5.6, y: 12.4))
+			path.addLine(to: CGPoint(x: 3.2, y: 6.2))
+			// Right line slants outward and stays clear of the middle line.
+			path.move(to: CGPoint(x: 12.4, y: 12.4))
+			path.addLine(to: CGPoint(x: 14.8, y: 6.2))
 			UIColor.white.withAlphaComponent(0.9).setStroke()
 			path.stroke()
 		}

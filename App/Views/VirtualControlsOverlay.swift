@@ -18,7 +18,7 @@ struct VirtualControlsStyle: Equatable {
 	var opacity: CGFloat = 1
 	/// Sticks sit in fixed spots instead of starting wherever a thumb lands
 	var fixedSticks = false
-	/// PlayStation layout draws Cross, Circle, Square, Triangle, L1, R1, L2, R2, Create and Options.
+	/// PlayStation layout draws the DualSense face-button shapes, L1, R1, L2, R2, and the Create and Options icons.
 	var playStationLayout = false
 
 	init() {}
@@ -97,6 +97,30 @@ final class VirtualControlsOverlay: UIView {
 	/// Xbox View (two overlapping windows) and Menu (three lines)
 	private static let viewIcon = symbol("rectangle.on.rectangle")
 	private static let menuIcon = symbol("line.3.horizontal")
+	/// DualSense face buttons are the four shapes, without the older PlayStation colours
+	private static let triangleIcon = symbol("triangle")
+	private static let squareIcon = symbol("square")
+	private static let circleIcon = symbol("circle")
+	private static let crossIcon = symbol("xmark")
+	/// DualSense Create: three short lines fanning upward. Not the DualShock 4 Share mark.
+	private static let createIcon: UIImage? = {
+		let size = CGSize(width: 18, height: 18)
+		let image = UIGraphicsImageRenderer(size: size).image { _ in
+			let path = UIBezierPath()
+			path.lineWidth = 1.8
+			path.lineCapStyle = .round
+			let origin = CGPoint(x: 9, y: 14.5)
+			path.move(to: origin)
+			path.addLine(to: CGPoint(x: 9, y: 3.5))
+			path.move(to: origin)
+			path.addLine(to: CGPoint(x: 3.5, y: 6.5))
+			path.move(to: origin)
+			path.addLine(to: CGPoint(x: 14.5, y: 6.5))
+			UIColor.white.withAlphaComponent(0.9).setStroke()
+			path.stroke()
+		}
+		return image.withRenderingMode(.alwaysOriginal)
+	}()
 
 	override init(frame: CGRect) {
 		super.init(frame: frame)
@@ -121,8 +145,8 @@ final class VirtualControlsOverlay: UIView {
 		func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 44, _ h: CGFloat = 44) -> CGRect {
 			CGRect(x: x - w * s / 2, y: y - h * s / 2, width: w * s, height: h * s)
 		}
-		func button(_ label: String, _ x: CGFloat, _ y: CGFloat, _ bit: UInt16, tint: UIColor? = nil) -> Control {
-			Control(label, rect(x, y), .button(bit), tint: tint)
+		func button(_ label: String, _ x: CGFloat, _ y: CGFloat, _ bit: UInt16, tint: UIColor? = nil, icon: UIImage? = nil) -> Control {
+			Control(label, rect(x, y), .button(bit), icon: icon, tint: tint)
 		}
 		/// The bottom shortcut row stays one size so it fits the letterbox
 		func systemRect(_ x: CGFloat) -> CGRect {
@@ -142,14 +166,14 @@ final class VirtualControlsOverlay: UIView {
 			Control("◀", rect(x - 36 * s, row, 36, 36), .dpad(NVSTGamepad.dpadLeft), rounded: true),
 			Control("▶", rect(x + 36 * s, row, 36, 36), .dpad(NVSTGamepad.dpadRight), rounded: true),
 			Control("▼", rect(x, row + 36 * s, 36, 36), .dpad(NVSTGamepad.dpadDown), rounded: true),
-			button(playStation ? "△" : "Y", right, row - 36 * s, NVSTGamepad.y, tint: playStation ? nil : Self.yellow),
-			button(playStation ? "□" : "X", right - 36 * s, row, NVSTGamepad.x, tint: playStation ? nil : Self.blue),
-			button(playStation ? "○" : "B", right + 36 * s, row, NVSTGamepad.b, tint: playStation ? nil : Self.red),
-			button(playStation ? "✕" : "A", right, row + 36 * s, NVSTGamepad.a, tint: playStation ? nil : Self.green),
+			button(playStation ? "△" : "Y", right, row - 36 * s, NVSTGamepad.y, tint: playStation ? nil : Self.yellow, icon: playStation ? Self.triangleIcon : nil),
+			button(playStation ? "□" : "X", right - 36 * s, row, NVSTGamepad.x, tint: playStation ? nil : Self.blue, icon: playStation ? Self.squareIcon : nil),
+			button(playStation ? "○" : "B", right + 36 * s, row, NVSTGamepad.b, tint: playStation ? nil : Self.red, icon: playStation ? Self.circleIcon : nil),
+			button(playStation ? "✕" : "A", right, row + 36 * s, NVSTGamepad.a, tint: playStation ? nil : Self.green, icon: playStation ? Self.crossIcon : nil),
 			button(playStation ? "L3" : "LS", x + 76 * s, row + 37 * s, NVSTGamepad.leftThumb),
 			button(playStation ? "R3" : "RS", right - 76 * s, row + 37 * s, NVSTGamepad.rightThumb),
-			Control(playStation ? "Create" : "View", systemRect(middle - 32), .button(NVSTGamepad.back), rounded: true, icon: playStation ? nil : Self.viewIcon),
-			Control(playStation ? "Options" : "Menu", systemRect(middle + 32), .button(NVSTGamepad.start), rounded: true, icon: playStation ? nil : Self.menuIcon),
+			Control(playStation ? "Create" : "View", systemRect(middle - 32), .button(NVSTGamepad.back), rounded: true, icon: playStation ? Self.createIcon : Self.viewIcon),
+			Control(playStation ? "Options" : "Menu", systemRect(middle + 32), .button(NVSTGamepad.start), rounded: true, icon: Self.menuIcon),
 		]
 		setNeedsDisplay()
 	}

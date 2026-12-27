@@ -91,7 +91,7 @@ public enum NvstSonyHidReport {
         if sample.buttons & 0x0040 != 0 { shoulders |= 0x40 }
         if sample.buttons & 0x0080 != 0 { shoulders |= 0x80 }
         report[6] = shoulders
-        var extra: UInt8 = counter & 0x3F
+        var extra: UInt8 = (counter & 0x3F) << 2
         if sample.buttons & 0x0400 != 0 { extra |= 0x01 } // PS
         if sample.touchpadPressed { extra |= 0x02 }
         report[7] = extra

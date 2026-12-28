@@ -642,7 +642,7 @@ final class NVSTInputGate: @unchecked Sendable {
 			logSentInput(sent: false, path: "inactive", resolved: hid.map(String.init(describing:)) ?? "xinput", fellBack: route != .xinput && hid == nil, xinput: nil, hidReport: nil)
 			return
 		}
-		if route != .xinput, !capabilityRead, !teardownNeutralSend {
+		if !capabilityRead, !teardownNeutralSend {
 			logSendDecision(hid: nil, bitmap: nil, xinputSendCalled: false, xinputSendReturned: "notCalled", hidSendCalled: false, hidSendReturned: "notCalled")
 			logSentInput(sent: false, path: "capabilityUnknown", resolved: "none", fellBack: false, xinput: nil, hidReport: nil)
 			return
@@ -723,7 +723,7 @@ final class NVSTInputGate: @unchecked Sendable {
 	private func logSendDecision(hid: NVSTInputRoute?, bitmap: UInt16?, xinputSendCalled: Bool, xinputSendReturned: String, hidSendCalled: Bool, hidSendReturned: String) {
 		var reasons: [String] = []
 		if teardownNeutralSend { reasons.append("teardownNeutral") }
-		if route != .xinput, !capabilityRead { reasons.append("capabilityUnknown") }
+		if !capabilityRead { reasons.append("capabilityUnknown") }
 		if route != .xinput, capabilityRead, resolvedHidRoute() == nil { reasons.append("serverDisallowedHid") }
 		if hid != nil { reasons.append("hidCompanionZeroXInput") }
 		let reasonText = reasons.isEmpty ? "none" : reasons.joined(separator: "+")

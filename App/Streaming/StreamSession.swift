@@ -472,7 +472,7 @@ final class StreamSession {
 		guard !inputHeld else {
 			let route = inputRoute()
 			if lastLoggedInputRoute != route {
-				log.notice("input route requested \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public) physical=\(self.controllerKind == .dualSense ? "dualSense" : (self.controllerKind == .dualShock4 ? "dualShock4" : "none"), privacy: .public)")
+				log.notice("input route requested \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public) physical=\(self.controllerKind == .dualSense ? "dualSense" : (self.controllerKind == .dualShock4 ? "dualShock4" : "none"), privacy: .public) sentAs=\(stream.sentAsRoute(), privacy: .public)")
 				lastLoggedInputRoute = route
 			}
 			logControllerSupport(route: route, virtualActive: false, virtualMergedIntoPhysicalSample: false)
@@ -493,7 +493,7 @@ final class StreamSession {
 		}
 		let route = inputRoute()
 		if lastLoggedInputRoute != route {
-			log.notice("input route requested \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public) physical=\(self.controllerKind == .dualSense ? "dualSense" : (self.controllerKind == .dualShock4 ? "dualShock4" : "none"), privacy: .public)")
+			log.notice("input route requested \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public) physical=\(self.controllerKind == .dualSense ? "dualSense" : (self.controllerKind == .dualShock4 ? "dualShock4" : "none"), privacy: .public) sentAs=\(stream.sentAsRoute(), privacy: .public)")
 			lastLoggedInputRoute = route
 		}
 		let virtualActive = virtualPad.buttons != 0 || virtualPad.leftTrigger != 0 || virtualPad.rightTrigger != 0

@@ -139,8 +139,10 @@ final class ControllerFeedback {
 		if phone != nil {
 			flushPhone()
 		} else if handles.count == 2 {
-			handles[0].set(intensity: l * controllerScale, sharpness: sharpness.0)
-			handles[1].set(intensity: r * controllerScale, sharpness: sharpness.1)
+			let leftIntensity = l * controllerScale
+			let rightIntensity = r * controllerScale
+			handles[0].set(intensity: leftIntensity, sharpness: sharpness.0)
+			handles[1].set(intensity: rightIntensity, sharpness: sharpness.1)
 		} else {
 			let total = l + r
 			let blended = total > 0 ? (sharpness.0 * l + sharpness.1 * r) / total : 0.5
@@ -183,6 +185,9 @@ private final class Motor {
 	private var sentIntensity: Float = -1
 	private var lastSent: CFTimeInterval = 0
 	private var sendScheduled = false
+	/// Updates that arrived while a rate-limited send was already scheduled. Logging only.
+	private var droppedByRateLimit = 0
+	private var lastMotorLog = ""
 	/// Shortest gap between updates to a controller (the Rumble updates setting).
 	/// Each update is a Bluetooth packet to the controller, on the same link as its input,
 	/// and games can change rumble every frame; sending them all can starve the controller's
@@ -275,11 +280,13 @@ private final class Motor {
 			return try player.sendParameters(parameters, atTime: CHHapticTimeImmediate)
 		}
 		sentIntensity = intensity
+		let wasPlaying = playing
 		guard intensity > 0 else {
 			if playing {
 				playing = false
 				try player.stop(atTime: CHHapticTimeImmediate)
 			}
+			logMotor(intensity: intensity, player: wasPlaying ? "stopped" : "stopped")
 			return
 		}
 		if !playing {
@@ -289,6 +296,7 @@ private final class Motor {
 		try player.sendParameters(
 			[CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: intensity, relativeTime: 0)],
 			atTime: CHHapticTimeImmediate)
+		logMotor(intensity: intensity, player: wasPlaying ? "updated" : "started")
 	}
 
 	/// Sends the current values; to a controller at most every `minInterval`,
@@ -299,7 +307,10 @@ private final class Motor {
 		let now = CACurrentMediaTime()
 		let wait = lastSent + minInterval - now
 		guard wait <= 0 else {
-			guard !sendScheduled else { return }
+			guard !sendScheduled else {
+				droppedByRateLimit += 1
+				return
+			}
 			sendScheduled = true
 			queue.asyncAfter(deadline: .now() + wait) { [weak self] in
 				guard let self else { return }
@@ -344,6 +355,14 @@ private final class Motor {
 		} catch {
 			return false
 		}
+	}
+
+	/// Records the intensity passed to `set`, after the controller vibration multiplier. Logging only.
+	func logMotor(intensity: Float, player: String) {
+		let line = "rumble motor locality=\(name) intensity=\(intensity) player=\(player) dropped=\(droppedByRateLimit)"
+		guard line != lastMotorLog else { return }
+		lastMotorLog = line
+		log.notice("\(line, privacy: .public)")
 	}
 
 	func set(intensity: Float, sharpness: Float) {

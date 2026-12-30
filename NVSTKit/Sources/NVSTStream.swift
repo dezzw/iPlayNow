@@ -174,6 +174,8 @@ public final class NVSTStream: @unchecked Sendable {
 		var requestedRoute = NVSTInputRoute.xinput
 		var hidCapability: NvstHidPassthrough.SeatCapability?
 		var lastPlayedRumble = "none"
+		var lastRumbleSourceLog = ""
+		var lastRumbleParsedLog = ""
 	}
 	private let state = OSAllocatedUnfairLock(initialState: State())
 	private let audio = NVSTAudioRing(capacityFrames: 48_000 * 150 / 1000)
@@ -239,18 +241,15 @@ public final class NVSTStream: @unchecked Sendable {
 	private func routeSummary() -> String {
 		let snapshot = state.withLock { ($0.requestedRoute, $0.hidCapability) }
 		let fellBack = Self.fellBackToXInput(route: snapshot.0, capability: snapshot.1)
-		let resolved: String
-		switch snapshot.0 {
-		case .xinput: resolved = "xinput"
-		case .dualShock4: resolved = snapshot.1?.supportsDualShock4 == true ? "dualShock4" : "xinput"
-		case .dualSense: resolved = snapshot.1?.supportsDualSense == true ? "dualSense" : "xinput"
-		case .physicalDualSense:
-			if snapshot.1?.supportsDualSense == true { resolved = "dualSense" }
-			else if snapshot.1?.supportsDualShock4 == true { resolved = "dualShock4" }
-			else { resolved = "xinput" }
-		}
+		let resolved = NVSTInputRoute.resolvedHidRoute(snapshot.0, capability: snapshot.1).map(String.init(describing:)) ?? "xinput"
 		let physical = snapshot.0 == .physicalDualSense ? "dualSense" : (snapshot.0 == .dualShock4 ? "dualShock4" : "none")
 		return "requested=\(snapshot.0) resolved=\(resolved) fellBackToXInput=\(fellBack) mask=\(snapshot.1.map { String($0.raw, radix: 16) } ?? "none") physical=\(physical) sentAs=\(resolved)"
+	}
+
+	/// The HID or XInput name the current route resolves to. Same decision as the input gate.
+	public func sentAsRoute() -> String {
+		let snapshot = state.withLock { ($0.requestedRoute, $0.hidCapability) }
+		return NVSTInputRoute.resolvedHidRoute(snapshot.0, capability: snapshot.1).map(String.init(describing:)) ?? "xinput"
 	}
 
 	private static func fellBackToXInput(route: NVSTInputRoute, capability: NvstHidPassthrough.SeatCapability?) -> Bool {
@@ -386,6 +385,9 @@ public final class NVSTStream: @unchecked Sendable {
 		guard let event = events.last(where: { $0.gamepadIndex == 0 }) else { return }
 		let low = Float(event.leftMotor) / 65_535
 		let high = Float(event.rightMotor) / 65_535
+		let duration = event.durationMilliseconds.map(String.init) ?? "none"
+		logRumbleSource("rumble source=0x010b slot=\(event.gamepadIndex) left=\(event.leftMotor) right=\(event.rightMotor) duration=\(duration)")
+		logRumbleParsed(source: "0x010b", low: low, high: high)
 		let generation = state.withLock { state -> UInt64? in
 			guard !state.stopped, !state.ended else { return nil }
 			state.rumbleGeneration &+= 1
@@ -411,13 +413,43 @@ public final class NVSTStream: @unchecked Sendable {
 	}
 
 	private func handleHidOutput(_ report: NvstHidPassthrough.Report) {
+		let bytes = [UInt8](report.data)
+		let reportId = bytes.first.map { String($0) } ?? "none"
+		let byte3 = bytes.count > 3 ? String(bytes[3]) : "none"
+		let byte4 = bytes.count > 4 ? String(bytes[4]) : "none"
+		let byte5 = bytes.count > 5 ? String(bytes[5]) : "none"
+		let flags = bytes.count > 1 ? String(bytes[1]) : "none"
+		let summary = routeSummary()
+		logRumbleSource("rumble source=hid reportId=\(reportId) byte3=\(byte3) byte4=\(byte4) byte5=\(byte5) flagBits=\(flags) \(summary)")
 		guard let rumble = NvstHidPassthrough.rumble(from: report) else {
 			NVSTDiagnosticLog.notice("hid output did not call onRumble deviceId=\(report.deviceId) reportType=\(report.reportType) length=\(report.data.count)")
 			return
 		}
+		logRumbleParsed(source: "hid", low: rumble.low, high: rumble.high)
 		state.withLock { $0.lastPlayedRumble = "hid-output" }
 		NVSTDiagnosticLog.notice("rumble callback source=hid-output low=\(rumble.low) high=\(rumble.high) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(routeSummary())")
 		onRumble?(rumble.low, rumble.high)
+	}
+
+	private func logRumbleSource(_ line: String) {
+		let changed = state.withLock { state -> Bool in
+			guard state.lastRumbleSourceLog != line else { return false }
+			state.lastRumbleSourceLog = line
+			return true
+		}
+		guard changed else { return }
+		NVSTDiagnosticLog.notice("\(line) \(NVSTDiagnosticLog.monoStamp())")
+	}
+
+	private func logRumbleParsed(source: String, low: Float, high: Float) {
+		let line = "rumble parsed source=\(source) low=\(low) high=\(high)"
+		let changed = state.withLock { state -> Bool in
+			guard state.lastRumbleParsedLog != line else { return false }
+			state.lastRumbleParsedLog = line
+			return true
+		}
+		guard changed else { return }
+		NVSTDiagnosticLog.notice("\(line) \(NVSTDiagnosticLog.monoStamp())")
 	}
 
 	// MARK: - Audio pump
@@ -765,15 +797,7 @@ final class NVSTInputGate: @unchecked Sendable {
 
 	/// HID only when the seat advertised that controller type. Otherwise the sample stays on XInput.
 	private func resolvedHidRoute() -> NVSTInputRoute? {
-		switch route {
-		case .xinput: return nil
-		case .dualShock4: return capability?.supportsDualShock4 == true ? .dualShock4 : nil
-		case .dualSense: return capability?.supportsDualSense == true ? .dualSense : nil
-		case .physicalDualSense:
-			if capability?.supportsDualSense == true { return .dualSense }
-			if capability?.supportsDualShock4 == true { return .dualShock4 }
-			return nil
-		}
+		NVSTInputRoute.resolvedHidRoute(route, capability: capability)
 	}
 
 	private func attachHid(_ route: NVSTInputRoute) {
@@ -800,6 +824,19 @@ public enum NVSTInputRoute: Equatable, Sendable {
 	case dualSense
 	/// Physical DualSense. Native DualSense HID when the seat allows DualSense, otherwise DualShock 4 HID when the seat allows DualShock 4.
 	case physicalDualSense
+
+	/// Same HID decision the input gate uses. Nil means the sample stays on XInput.
+	static func resolvedHidRoute(_ route: NVSTInputRoute, capability: NvstHidPassthrough.SeatCapability?) -> NVSTInputRoute? {
+		switch route {
+		case .xinput: return nil
+		case .dualShock4: return capability?.supportsDualShock4 == true ? .dualShock4 : nil
+		case .dualSense: return capability?.supportsDualSense == true ? .dualSense : nil
+		case .physicalDualSense:
+			if capability?.supportsDualSense == true { return .dualSense }
+			if capability?.supportsDualShock4 == true { return .dualShock4 }
+			return nil
+		}
+	}
 }
 
 // MARK: - Runner

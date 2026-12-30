@@ -156,8 +156,6 @@ struct GFNStreamRequest: Hashable {
 	var hdr = false
 	var keyboardLayout = "en-US"
 	var language = "en_US"
-	/// Physical controller kind captured when this session request was built. Not updated mid-stream.
-	var controllerAtLaunch = "none"
 }
 
 /// One CloudMatch session as seen while launching.

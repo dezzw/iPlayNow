@@ -13,8 +13,6 @@ enum GFNSessions {
 			.init(name: "languageCode", value: request.language),
 		]
 		let clientID = UUID().uuidString
-		let supportedHidDevices = request.controllerAtLaunch == "dualSense" ? 2 : 0
-		log.notice("hid declare sessionRequest supportedHidDevices=\(supportedHidDevices) controllerAtLaunch=\(request.controllerAtLaunch, privacy: .public)")
 		let body = try JSONSerialization.data(withJSONObject: sessionBody(game: game, variant: variant, request: request))
 		let (data, response) = try await GFNHTTP.send(parts.url!, method: "POST",
 			headers: GFNHTTP.cloudMatchHeaders(token: token, clientID: clientID, deviceID: GFNDevice.id, includeOrigin: true),
@@ -99,7 +97,7 @@ enum GFNSessions {
 				"bitDepth": request.hdr ? 1 : 0,
 				"trueHdr": request.hdr,
 				"enabledL4S": false,
-				"supportedHidDevices": request.controllerAtLaunch == "dualSense" ? 2 : 0,
+				"supportedHidDevices": 0,
 				"profile": 0,
 				"fallbackToLogicalResolution": false,
 				"chromaFormat": 0,
@@ -123,8 +121,6 @@ enum GFNSessions {
 			.init(name: "keyboardLayout", value: request.keyboardLayout),
 			.init(name: "languageCode", value: request.language),
 		]
-		let supportedHidDevices = request.controllerAtLaunch == "dualSense" ? 2 : 0
-		log.notice("hid declare sessionRequest supportedHidDevices=\(supportedHidDevices) controllerAtLaunch=\(request.controllerAtLaunch, privacy: .public)")
 		var body = sessionBody(game: game, variant: variant, request: request)
 		body["action"] = 2
 		body["data"] = "RESUME"

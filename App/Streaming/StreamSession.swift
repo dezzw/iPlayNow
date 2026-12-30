@@ -87,8 +87,6 @@ final class StreamSession {
 	@ObservationIgnored private var physicalPad = NVSTGamepad()
 	@ObservationIgnored private var virtualPad = VirtualPadState()
 	@ObservationIgnored private var controllerKind: PhysicalControllerKind = .none
-	/// Kind read when this session was created. Mid-stream swaps do not change the HID declaration.
-	@ObservationIgnored private var controllerAtLaunch = "none"
 	/// Whether the on-screen controls are visible. The PlayStation virtual layout reports as DualSense only then.
 	@ObservationIgnored var virtualControlsVisible = false
 	@ObservationIgnored private var lastLoggedInputRoute: NVSTInputRoute?
@@ -117,7 +115,7 @@ final class StreamSession {
 	init(accounts: GFNAccountStore, game: GFNGame, variant: GFNGameVariant, settings: StreamSettings) {
 		self.settings = settings
 		self.streamSettings = settings
-		launch = GFNLaunch(accounts: accounts, game: game, variant: variant, request: Self.request(for: settings, controllerAtLaunch: "none"))
+		launch = GFNLaunch(accounts: accounts, game: game, variant: variant, request: Self.request(for: settings))
 		renderer = MetalRenderer()
 		let center = NotificationCenter.default
 		lifecycleObservers = [
@@ -140,11 +138,9 @@ final class StreamSession {
 		}
 	}
 
-	private static func request(for settings: StreamSettings, controllerAtLaunch: String) -> GFNStreamRequest {
+	private static func request(for settings: StreamSettings) -> GFNStreamRequest {
 		let size = settings.resolution.size
-		var request = GFNStreamRequest(width: size.width, height: size.height, fps: settings.fps, hdr: settings.hdr)
-		request.controllerAtLaunch = controllerAtLaunch
-		return request
+		return GFNStreamRequest(width: size.width, height: size.height, fps: settings.fps, hdr: settings.hdr)
 	}
 
 	/// The view calls stop() when it goes away; this just drops the observers
@@ -164,8 +160,6 @@ final class StreamSession {
 		cancelReconnect()
 		canReconnect = false
 		state = .launching
-		controllerAtLaunch = String(describing: ControllerInput.currentKind())
-		launch.setRequest(Self.request(for: streamSettings, controllerAtLaunch: controllerAtLaunch))
 		launch.start()
 	}
 
@@ -182,7 +176,7 @@ final class StreamSession {
 	/// From the "ended" screen: a fresh launch with the latest settings
 	func playAgain() {
 		streamSettings = settings
-		launch.setRequest(Self.request(for: settings, controllerAtLaunch: controllerAtLaunch))
+		launch.setRequest(Self.request(for: settings))
 		start()
 	}
 
@@ -198,8 +192,7 @@ final class StreamSession {
 			sessionID: session.id, rtspsEndpoints: session.rtspsEndpoints,
 			width: size.width, height: size.height, fps: s.fps,
 			maxBitrateKbps: s.bitrateMbps * 1000, codec: s.effectiveCodec == .h265 ? .hevc : .h264, hdr: s.hdr,
-			microphone: s.microphone && AVAudioApplication.shared.recordPermission == .granted,
-			controllerAtLaunch: controllerAtLaunch)
+			microphone: s.microphone && AVAudioApplication.shared.recordPermission == .granted)
 		let stream = NVSTStream(config: config)
 		self.stream = stream
 

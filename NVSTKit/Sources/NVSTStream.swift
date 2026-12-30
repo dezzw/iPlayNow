@@ -244,8 +244,13 @@ public final class NVSTStream: @unchecked Sendable {
 		case .xinput: resolved = "xinput"
 		case .dualShock4: resolved = snapshot.1?.supportsDualShock4 == true ? "dualShock4" : "xinput"
 		case .dualSense: resolved = snapshot.1?.supportsDualSense == true ? "dualSense" : "xinput"
+		case .physicalDualSense:
+			if snapshot.1?.supportsDualSense == true { resolved = "dualSense" }
+			else if snapshot.1?.supportsDualShock4 == true { resolved = "dualShock4" }
+			else { resolved = "xinput" }
 		}
-		return "requested=\(snapshot.0) resolved=\(resolved) fellBackToXInput=\(fellBack) mask=\(snapshot.1.map { String($0.raw, radix: 16) } ?? "none")"
+		let physical = snapshot.0 == .physicalDualSense ? "dualSense" : (snapshot.0 == .dualShock4 ? "dualShock4" : "none")
+		return "requested=\(snapshot.0) resolved=\(resolved) fellBackToXInput=\(fellBack) mask=\(snapshot.1.map { String($0.raw, radix: 16) } ?? "none") physical=\(physical) sentAs=\(resolved)"
 	}
 
 	private static func fellBackToXInput(route: NVSTInputRoute, capability: NvstHidPassthrough.SeatCapability?) -> Bool {
@@ -253,6 +258,7 @@ public final class NVSTStream: @unchecked Sendable {
 		case .xinput: return false
 		case .dualShock4: return capability?.supportsDualShock4 != true
 		case .dualSense: return capability?.supportsDualSense != true
+		case .physicalDualSense: return capability?.supportsDualSense != true && capability?.supportsDualShock4 != true
 		}
 	}
 
@@ -649,7 +655,9 @@ final class NVSTInputGate: @unchecked Sendable {
 		}
 		let hid = resolvedHidRoute()
 		let fellBack = route != .xinput && hid == nil
-		let routeLine = "requested=\(route) resolved=\(hid.map(String.init(describing:)) ?? "xinput") fellBackToXInput=\(fellBack) mask=\(capability.map { String($0.raw, radix: 16) } ?? "none")"
+		let sentAs = hid.map(String.init(describing:)) ?? "xinput"
+		let physical = route == .physicalDualSense ? "dualSense" : (route == .dualShock4 ? "dualShock4" : "none")
+		let routeLine = "requested=\(route) resolved=\(sentAs) fellBackToXInput=\(fellBack) mask=\(capability.map { String($0.raw, radix: 16) } ?? "none") physical=\(physical) sentAs=\(sentAs)"
 		if lastLoggedRoute != routeLine {
 			NVSTDiagnosticLog.notice("input route \(routeLine)")
 			lastLoggedRoute = routeLine
@@ -668,9 +676,9 @@ final class NVSTInputGate: @unchecked Sendable {
 			attachedHid = hid
 			let product = hid.map { $0 == .dualSense ? NvstSonyHidReport.dualSenseProduct : NvstSonyHidReport.dualShock4Product }
 			if let hid {
-				NVSTDiagnosticLog.notice("hid device attached=\(hid) product=\(product.map { String($0, radix: 16) } ?? "none") deviceId=\(NvstSonyHidReport.deviceId()) fellBackToXInput=\(fellBack)")
+				NVSTDiagnosticLog.notice("hid device attached=\(hid) product=\(product.map { String($0, radix: 16) } ?? "none") deviceId=\(NvstSonyHidReport.deviceId()) fellBackToXInput=\(fellBack) physical=\(physical) sentAs=\(sentAs)")
 			} else {
-				NVSTDiagnosticLog.notice("hid device detached product=none deviceId=\(NvstSonyHidReport.deviceId()) fellBackToXInput=\(fellBack)")
+				NVSTDiagnosticLog.notice("hid device detached product=none deviceId=\(NvstSonyHidReport.deviceId()) fellBackToXInput=\(fellBack) physical=\(physical) sentAs=\(sentAs)")
 			}
 		}
 		var packet: NvstGamepadPacket?
@@ -761,6 +769,10 @@ final class NVSTInputGate: @unchecked Sendable {
 		case .xinput: return nil
 		case .dualShock4: return capability?.supportsDualShock4 == true ? .dualShock4 : nil
 		case .dualSense: return capability?.supportsDualSense == true ? .dualSense : nil
+		case .physicalDualSense:
+			if capability?.supportsDualSense == true { return .dualSense }
+			if capability?.supportsDualShock4 == true { return .dualShock4 }
+			return nil
 		}
 	}
 
@@ -786,6 +798,8 @@ public enum NVSTInputRoute: Equatable, Sendable {
 	case xinput
 	case dualShock4
 	case dualSense
+	/// Physical DualSense. Native DualSense HID when the seat allows DualSense, otherwise DualShock 4 HID when the seat allows DualShock 4.
+	case physicalDualSense
 }
 
 // MARK: - Runner

@@ -472,7 +472,7 @@ final class StreamSession {
 		guard !inputHeld else {
 			let route = inputRoute()
 			if lastLoggedInputRoute != route {
-				log.notice("input route requested \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public)")
+				log.notice("input route requested \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public) physical=\(self.controllerKind == .dualSense ? "dualSense" : (self.controllerKind == .dualShock4 ? "dualShock4" : "none"), privacy: .public)")
 				lastLoggedInputRoute = route
 			}
 			logControllerSupport(route: route, virtualActive: false, virtualMergedIntoPhysicalSample: false)
@@ -493,7 +493,7 @@ final class StreamSession {
 		}
 		let route = inputRoute()
 		if lastLoggedInputRoute != route {
-			log.notice("input route requested \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public)")
+			log.notice("input route requested \(String(describing: route), privacy: .public) kind=\(String(describing: self.controllerKind), privacy: .public) layout=\(self.settings.virtualLayout.rawValue, privacy: .public) virtualVisible=\(self.virtualControlsVisible, privacy: .public) physical=\(self.controllerKind == .dualSense ? "dualSense" : (self.controllerKind == .dualShock4 ? "dualShock4" : "none"), privacy: .public)")
 			lastLoggedInputRoute = route
 		}
 		let virtualActive = virtualPad.buttons != 0 || virtualPad.leftTrigger != 0 || virtualPad.rightTrigger != 0
@@ -516,7 +516,7 @@ final class StreamSession {
 
 	/// Records controller support state. Logging only: routing still uses `inputRoute()`.
 	private func logControllerSupport(route: NVSTInputRoute, virtualActive: Bool, virtualMergedIntoPhysicalSample: Bool) {
-		let hidRequested = route == .dualSense || route == .dualShock4
+		let hidRequested = route == .dualSense || route == .dualShock4 || route == .physicalDualSense
 		let physicalConnected = controllerKind != .none
 		let support = "kind=\(String(describing: controllerKind)) layout=\(settings.virtualLayout.rawValue) virtualVisible=\(virtualControlsVisible) requested=\(String(describing: route)) virtualInputContributing=\(virtualActive) physicalConnected=\(physicalConnected) virtualMergedIntoPhysicalSample=\(virtualMergedIntoPhysicalSample) mergePathAlwaysCombinesVirtual=yes inputHeld=\(inputHeld)"
 		if lastLoggedControllerSupport != support {
@@ -535,7 +535,7 @@ final class StreamSession {
 	/// reports as DualSense while the on-screen controls are visible.
 	private func inputRoute() -> NVSTInputRoute {
 		switch controllerKind {
-		case .dualSense: return .dualSense
+		case .dualSense: return .physicalDualSense
 		case .dualShock4: return .dualShock4
 		case .other: return .xinput
 		case .none:

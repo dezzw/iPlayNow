@@ -133,6 +133,13 @@ final class ControllerInput {
 
 	static var hasSupportedController: Bool { !candidates.isEmpty }
 
+	/// The controller `pickController` would use, read without starting input.
+	static func currentKind() -> PhysicalControllerKind {
+		let candidates = Self.candidates
+		let next = GCController.current.flatMap { candidates.contains($0) ? $0 : nil } ?? candidates.first
+		return PhysicalControllerKind(next)
+	}
+
 	private func pickController() {
 		let candidates = Self.candidates
 		let next = GCController.current.flatMap { candidates.contains($0) ? $0 : nil } ?? candidates.first

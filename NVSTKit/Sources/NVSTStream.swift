@@ -23,10 +23,14 @@ public struct NVSTStreamConfig: Sendable {
 	public var hdr: Bool
 	/// Ask the rig for a mic channel. The app captures and feeds it with `sendMicrophone`.
 	public var microphone: Bool
+	/// Controller kind captured when the session was created. ANNOUNCE uses this, not a later swap.
+	public var controllerAtLaunch: String
 
 	public init(sessionID: String, rtspsEndpoints: [String], width: Int, height: Int, fps: Int,
-				maxBitrateKbps: Int, codec: NVSTCodec, hdr: Bool = false, microphone: Bool = false) {
+				maxBitrateKbps: Int, codec: NVSTCodec, hdr: Bool = false, microphone: Bool = false,
+				controllerAtLaunch: String = "none") {
 		self.microphone = microphone
+		self.controllerAtLaunch = controllerAtLaunch
 		self.sessionID = sessionID
 		self.rtspsEndpoints = rtspsEndpoints
 		self.width = width
@@ -862,6 +866,17 @@ actor NVSTRunner {
 		self.events = events
 	}
 
+	/// DualSense at session creation announces DS4|DS5. Every other launch keeps the captured mask 4.
+	private static func announceOverrides(controllerAtLaunch: String) -> [(String, String)] {
+		let hidDeviceMask = controllerAtLaunch == "dualSense" ? "6" : "4"
+		NVSTDiagnosticLog.notice("hid declare announce hidDeviceMask=\(hidDeviceMask) controllerAtLaunch=\(controllerAtLaunch) \(NVSTDiagnosticLog.monoStamp())")
+		var overrides = [("x-nv-vqos[0].dfc.enable", "0")]
+		if controllerAtLaunch == "dualSense" {
+			overrides.append(("x-nv-ri.hidDeviceMask", hidDeviceMask))
+		}
+		return overrides
+	}
+
 	func start() async throws {
 		guard !stopped else { throw CancellationError() }
 		clock.start()
@@ -874,7 +889,7 @@ actor NVSTRunner {
 			bitrateKbps: config.maxBitrateKbps, maximumBitrateKbps: config.maxBitrateKbps,
 			colorQuality: config.hdr ? "10bit_420" : "8bit_420", hdrEnabled: config.hdr, audioChannelCount: 2, rtcpOnSctp: true,
 			disablesOwdCongestionControl: false, vsyncMode: .adaptive,
-			announceOverrides: [("x-nv-vqos[0].dfc.enable", "0")])
+			announceOverrides: Self.announceOverrides(controllerAtLaunch: config.controllerAtLaunch))
 		do {
 			let negotiated = try await NvstRtspNegotiator(reserver: reserver, onProgress: { _ in }).negotiate(input,
 				onVideoReady: { [weak self] handoff in

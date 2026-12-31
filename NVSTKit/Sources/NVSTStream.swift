@@ -242,7 +242,7 @@ public final class NVSTStream: @unchecked Sendable {
 	private func routeSummary() -> String {
 		let snapshot = state.withLock { ($0.requestedRoute, $0.hidCapability) }
 		let fellBack = Self.fellBackToXInput(route: snapshot.0, capability: snapshot.1)
-		let resolved = NVSTInputRoute.resolvedHidRoute(snapshot.0, capability: snapshot.1).map(String.init(describing:)) ?? "xinput"
+		let resolved = snapshot.0 == .none ? "none" : (NVSTInputRoute.resolvedHidRoute(snapshot.0, capability: snapshot.1).map(String.init(describing:)) ?? "xinput")
 		let physical = snapshot.0 == .physicalDualSense ? "dualSense" : (snapshot.0 == .dualShock4 ? "dualShock4" : "none")
 		return "requested=\(snapshot.0) resolved=\(resolved) fellBackToXInput=\(fellBack) mask=\(snapshot.1.map { String($0.raw, radix: 16) } ?? "none") physical=\(physical) sentAs=\(resolved)"
 	}
@@ -250,11 +250,12 @@ public final class NVSTStream: @unchecked Sendable {
 	/// The HID or XInput name the current route resolves to. Same decision as the input gate.
 	public func sentAsRoute() -> String {
 		let snapshot = state.withLock { ($0.requestedRoute, $0.hidCapability) }
+		if snapshot.0 == .none { return "none" }
 		return NVSTInputRoute.resolvedHidRoute(snapshot.0, capability: snapshot.1).map(String.init(describing:)) ?? "xinput"
 	}
 
 	private static func fellBackToXInput(route: NVSTInputRoute, capability: NvstHidPassthrough.SeatCapability?) -> Bool {
-		route != .xinput && NVSTInputRoute.resolvedHidRoute(route, capability: capability) == nil
+		route != .xinput && route != .none && NVSTInputRoute.resolvedHidRoute(route, capability: capability) == nil
 	}
 
 	/// Any thread. An absolute pointer position, `x`/`y` within a `width`×`height` space covering
@@ -624,6 +625,7 @@ final class NVSTInputGate: @unchecked Sendable {
 	private var hidCounter: UInt8 = 0
 	private var announcedBitmap: UInt16?
 	private var attachedHid: NVSTInputRoute?
+	private var lastRequestedRoute: NVSTInputRoute?
 	private var heldButtons: Set<NVSTMouseButton> = []
 
 	func setCapability(_ capability: NvstHidPassthrough.SeatCapability?) {
@@ -635,7 +637,10 @@ final class NVSTInputGate: @unchecked Sendable {
 	}
 
 	func descriptorBitmap() -> UInt16 {
-		queue.sync { resolvedHidRoute() == nil ? NvstGamepadPacket.connectedBitmap : NvstGamepadPacket.xinputBitmap(for: []) }
+		queue.sync {
+			guard routeKnown, route != .none else { return 0 }
+			return resolvedHidRoute() == nil ? NvstGamepadPacket.connectedBitmap : NvstGamepadPacket.xinputBitmap(for: [])
+		}
 	}
 
 	func noteDescriptor(_ bitmap: UInt16) {
@@ -680,13 +685,18 @@ final class NVSTInputGate: @unchecked Sendable {
 	func deactivate(sendingNeutral: Bool) {
 		queue.sync {
 			if sendingNeutral, bundle != nil {
-				latest = NVSTGamepad()
-				route = .xinput
-				routeKnown = true
-				teardownNeutralSend = true
-				transmit()
-				teardownNeutralSend = false
-				detachHid()
+				// Provisional: no-pad sessions skip the teardown neutral packet so they do not register XInput.
+				let skipNeutral = route == .none
+				NVSTDiagnosticLog.key("teardown neutral \(skipNeutral ? "skipped" : "sent") route=\(route)")
+				if !skipNeutral {
+					latest = NVSTGamepad()
+					route = .xinput
+					routeKnown = true
+					teardownNeutralSend = true
+					transmit()
+					teardownNeutralSend = false
+					detachHid()
+				}
 				for button in heldButtons {
 					transmitRemote(NvstRemoteInput.mouseButton(button.wire, isPressed: false))
 				}
@@ -700,7 +710,7 @@ final class NVSTInputGate: @unchecked Sendable {
 			lastLoggedSendDecision = nil
 			capabilityApplied = false
 			capabilityRead = false
-			routeKnown = false
+			lastRequestedRoute = nil
 			bundle = nil
 			clock = nil
 		}
@@ -718,6 +728,10 @@ final class NVSTInputGate: @unchecked Sendable {
 			return
 		}
 		if !routeKnown, !teardownNeutralSend { return }
+		if route == .none {
+			transmitNoPad()
+			return
+		}
 		let hid = resolvedHidRoute()
 		let fellBack = route != .xinput && hid == nil
 		let sentAs = hid.map(String.init(describing:)) ?? "xinput"
@@ -735,6 +749,10 @@ final class NVSTInputGate: @unchecked Sendable {
 				timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: bitmap))
 			announcedBitmap = bitmap
 		}
+		if let lastRequestedRoute, lastRequestedRoute != route, attachedHid == hid {
+			NVSTDiagnosticLog.key("hid registration kept resolved=\(hid.map(String.init(describing:)) ?? "xinput") requested=\(lastRequestedRoute) -> \(route)")
+		}
+		lastRequestedRoute = route
 		if attachedHid != hid {
 			NVSTDiagnosticLog.key("hid registration \(attachedHid.map(String.init(describing:)) ?? "none") -> \(hid.map(String.init(describing:)) ?? "none")")
 			detachHid()
@@ -834,6 +852,21 @@ final class NVSTInputGate: @unchecked Sendable {
 		NVSTDiagnosticLog.notice("\(line) \(NVSTDiagnosticLog.monoStamp())")
 	}
 
+	/// No pad: detach a HID device if one was attached, and send no descriptor.
+	private func transmitNoPad() {
+		if lastRequestedRoute != .none {
+			NVSTDiagnosticLog.key("input route requested=none resolved=none sentAs=none")
+			lastRequestedRoute = .none
+		}
+		if attachedHid != nil {
+			NVSTDiagnosticLog.key("hid registration \(attachedHid.map(String.init(describing:)) ?? "none") -> none")
+			detachHid()
+			attachedHid = nil
+		}
+		announcedBitmap = nil
+		logSentInput(sent: false, path: "none", resolved: "none", fellBack: false, xinput: nil, hidReport: nil)
+	}
+
 	/// HID only when the seat advertised that controller type. Otherwise the sample stays on XInput.
 	private func resolvedHidRoute() -> NVSTInputRoute? {
 		NVSTInputRoute.resolvedHidRoute(route, capability: capability)
@@ -859,6 +892,8 @@ final class NVSTInputGate: @unchecked Sendable {
 /// How this sample should reach the seat.
 public enum NVSTInputRoute: Equatable, Sendable {
 	case xinput
+	/// No physical controller and the user chose not to use controls. No descriptor and no HID device.
+	case none
 	case dualShock4
 	/// Virtual PlayStation layout with no physical controller. Resolves like a physical DualSense.
 	case dualSense
@@ -868,7 +903,7 @@ public enum NVSTInputRoute: Equatable, Sendable {
 	/// Same HID decision the input gate uses. Nil means the sample stays on XInput.
 	static func resolvedHidRoute(_ route: NVSTInputRoute, capability: NvstHidPassthrough.SeatCapability?) -> NVSTInputRoute? {
 		switch route {
-		case .xinput: return nil
+		case .xinput, .none: return nil
 		case .dualShock4: return capability?.supportsDualShock4 == true ? .dualShock4 : nil
 		case .dualSense, .physicalDualSense:
 			if capability?.supportsDualSense == true { return .dualSense }

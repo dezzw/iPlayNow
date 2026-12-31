@@ -365,6 +365,8 @@ struct StreamView: View {
 		session.input.onMenuCombo = { showMenu = true }
 		self.session = session
 		session.virtualControlsVisible = showsVirtualControls
+		let mode = sessionControlsMode ?? settings.virtualControls
+		session.virtualControlsChosen = mode != .never
 		session.start()
 	}
 

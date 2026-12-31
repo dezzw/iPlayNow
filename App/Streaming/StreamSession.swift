@@ -89,6 +89,8 @@ final class StreamSession {
 	@ObservationIgnored private var controllerKind: PhysicalControllerKind = .none
 	/// Whether the on-screen controls are visible. Logged with the route; it does not choose the route.
 	@ObservationIgnored var virtualControlsVisible = false
+	/// True when this session uses virtual controls: the start prompt chose them, or Show is Always.
+	@ObservationIgnored var virtualControlsChosen = false
 	@ObservationIgnored private var lastLoggedInputRoute: NVSTInputRoute?
 	@ObservationIgnored private var lastLoggedControllerSupport: String?
 	@ObservationIgnored private var lastLoggedVirtualMerge: String?
@@ -555,6 +557,7 @@ final class StreamSession {
 		case .dualShock4: return .dualShock4
 		case .other: return .xinput
 		case .none:
+			guard virtualControlsChosen else { return .none }
 			if settings.virtualLayout == .playStation { return .dualSense }
 			return .xinput
 		}

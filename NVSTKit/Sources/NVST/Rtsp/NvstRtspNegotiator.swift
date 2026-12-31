@@ -710,11 +710,11 @@ extension NvstRtspNegotiator {
                 } else {
                     safeRaw = "omitted"
                 }
-                NVSTDiagnosticLog.notice("describe hidDeviceMaskPresent=yes hidDeviceMaskSection=\(section) hidDeviceMaskRaw=\(safeRaw) \(NVSTDiagnosticLog.monoStamp())")
+                NVSTDiagnosticLog.key("describe hidDeviceMaskPresent=yes hidDeviceMaskSection=\(section) hidDeviceMaskRaw=\(safeRaw) \(NVSTDiagnosticLog.monoStamp())")
             }
         }
         if !found {
-            NVSTDiagnosticLog.notice("describe hidDeviceMaskPresent=no hidDeviceMaskSection=none hidDeviceMaskRaw=none \(NVSTDiagnosticLog.monoStamp())")
+            NVSTDiagnosticLog.key("describe hidDeviceMaskPresent=no hidDeviceMaskSection=none hidDeviceMaskRaw=none \(NVSTDiagnosticLog.monoStamp())")
         }
     }
 }

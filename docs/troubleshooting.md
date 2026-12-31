@@ -4,7 +4,7 @@
 
 Right after the problem happens, without closing the app, open **Settings › Share diagnostics** and attach the file to a [GitHub issue](https://github.com/reefbarman/iPlayNow/issues/new). It's also at the bottom of the stream menu, so you can share it mid-game. **Report a problem on GitHub** in the same section opens a new issue.
 
-The report is plain text, so you can check it before sending. It has the app version, your phone model, screen details, settings and the app's logs since it was opened, including stream rumble, controller-route diagnostics, and the controller buttons, sticks, directional pad and triggers the app received and sent. IP addresses, IDs, sign-in tokens and your account's name and email are removed.
+The report is plain text, so you can check it before sending. It has the app version, your phone model, screen details and settings. The first log section is the key diagnostics: session start and end, controller capability and route, HID attach and detach, rumble, and errors. After that come the app's logs since it was opened. Controller buttons are logged when they change. Stick and trigger movement is logged at most once a second, with a one-second count of sends and merges. IP addresses, IDs, sign-in tokens and your account's name and email are removed.
 
 ## The controller stops responding during heavy rumble
 

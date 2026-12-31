@@ -16,17 +16,42 @@ public enum NVSTDiagnosticLog {
 	private static var lines: [Line] = []
 	private static var start = 0
 
+	/// Session, route, rumble and error lines, kept apart from the per-frame input log.
+	private static let keyCapacity = 8000
+	private static var keyLines: [Line] = []
+	private static var keyStart = 0
+
+	private static let hidArrivalCap = NVSTArrivalCap(limit: 20)
+	private static let hapticArrivalCap = NVSTArrivalCap(limit: 20)
+
+	private static var mergeCount = 0
+	private static var sendCount = 0
+	private static var sendPaths: [String: Int] = [:]
+	private static var summaryWindowNs: UInt64 = 0
+
 	/// Writes the system log and keeps the line for Share diagnostics. Any thread.
 	public static func notice(_ text: String) {
 		logger.notice("\(text, privacy: .public)")
+		append(text, key: false)
+	}
+
+	/// Keeps a line in the key buffer and in the normal diagnostic buffer. Any thread.
+	public static func key(_ text: String) {
+		logger.notice("\(text, privacy: .public)")
+		append(text, key: true)
+	}
+
+	/// Key buffer and the system log, not the normal diagnostic ring. Any thread.
+	public static func keyOnly(_ text: String) {
+		logger.notice("\(text, privacy: .public)")
+		rememberKey(text)
+	}
+
+	/// Key buffer only. Use when the same line is already in the app log. Any thread.
+	public static func rememberKey(_ text: String) {
 		let line = Line(date: Date(), text: text)
 		lock.lock()
-		if lines.count < capacity {
-			lines.append(line)
-		} else {
-			lines[start] = line
-			start = (start + 1) % capacity
-		}
+		store(line, lines: &keyLines, start: &keyStart, capacity: keyCapacity)
 		lock.unlock()
 	}
 
@@ -43,7 +68,152 @@ public enum NVSTDiagnosticLog {
 	public static func snapshot() -> [Line] {
 		lock.lock()
 		defer { lock.unlock() }
+		return ordered(lines, start: start)
+	}
+
+	/// Oldest first. Any thread.
+	public static func keySnapshot() -> [Line] {
+		lock.lock()
+		defer { lock.unlock() }
+		return ordered(keyLines, start: keyStart)
+	}
+
+	public static var keyBufferCapacity: Int { keyCapacity }
+
+	/// Space-separated hex. Each byte is two characters, so the export redactor does not treat the run as base64.
+	public static func hexPrefix(_ data: Data, count: Int = 12) -> String {
+		let bytes = [UInt8](data.prefix(count))
+		if bytes.isEmpty { return "none" }
+		return bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
+	}
+
+	/// Logs a HID output arrival, or counts it as suppressed. The suppressed count is written on the next arrival after one second.
+	public static func noteHidArrival(_ text: String) {
+		noteArrival(text, cap: hidArrivalCap, suppressedPrefix: "hid output arrival")
+	}
+
+	/// Logs a 0x010b arrival, or counts it as suppressed. The suppressed count is written on the next arrival after one second.
+	public static func noteHapticArrival(_ text: String) {
+		noteArrival(text, cap: hapticArrivalCap, suppressedPrefix: "rumble 0x010b arrival")
+	}
+
+	public static func noteInputMerge() {
+		lock.lock()
+		mergeCount += 1
+		lock.unlock()
+	}
+
+	public static func noteInputSend(path: String) {
+		lock.lock()
+		sendCount += 1
+		sendPaths[path, default: 0] += 1
+		lock.unlock()
+	}
+
+	/// One summary after at least one second, emitted by the next send. Nil when the second has not elapsed.
+	public static func takeInputSummaryIfDue() -> String? {
+		let now = DispatchTime.now().uptimeNanoseconds
+		lock.lock()
+		defer { lock.unlock() }
+		if summaryWindowNs == 0 {
+			summaryWindowNs = now
+			return nil
+		}
+		guard now &- summaryWindowNs >= 1_000_000_000 else { return nil }
+		let paths = sendPaths.keys.sorted().map { "\($0)=\(sendPaths[$0] ?? 0)" }.joined(separator: " ")
+		let line = "input summary sends=\(sendCount) merges=\(mergeCount) \(paths.isEmpty ? "paths=none" : paths)"
+		sendCount = 0
+		mergeCount = 0
+		sendPaths = [:]
+		summaryWindowNs = now
+		return line
+	}
+
+	private static func noteArrival(_ text: String, cap: NVSTArrivalCap, suppressedPrefix: String) {
+		let decision = cap.admit()
+		if decision.suppressed > 0 {
+			keyOnly("\(suppressedPrefix) suppressed=\(decision.suppressed) \(monoStamp())")
+		}
+		guard decision.emit else { return }
+		keyOnly("\(text) \(monoStamp())")
+	}
+
+	private static func append(_ text: String, key: Bool) {
+		let line = Line(date: Date(), text: text)
+		lock.lock()
+		store(line, lines: &lines, start: &start, capacity: capacity)
+		if key {
+			store(line, lines: &keyLines, start: &keyStart, capacity: keyCapacity)
+		}
+		lock.unlock()
+	}
+
+	private static func store(_ line: Line, lines: inout [Line], start: inout Int, capacity: Int) {
+		if lines.count < capacity {
+			lines.append(line)
+		} else {
+			lines[start] = line
+			start = (start + 1) % capacity
+		}
+	}
+
+	private static func ordered(_ lines: [Line], start: Int) -> [Line] {
 		guard start != 0 else { return lines }
 		return Array(lines[start...] + lines[..<start])
+	}
+}
+
+/// Caps diagnostic arrivals. Suppressed lines are counted and reported on the next arrival after one second.
+final class NVSTArrivalCap: @unchecked Sendable {
+	private let lock = NSLock()
+	private let limit: Int
+	private var windowStart: UInt64 = 0
+	private var logged = 0
+	private var suppressed = 0
+
+	init(limit: Int) { self.limit = limit }
+
+	func admit() -> (emit: Bool, suppressed: Int) {
+		let now = DispatchTime.now().uptimeNanoseconds
+		lock.lock()
+		defer { lock.unlock() }
+		var report = 0
+		if windowStart == 0 { windowStart = now }
+		if now &- windowStart >= 1_000_000_000 {
+			report = suppressed
+			windowStart = now
+			logged = 0
+			suppressed = 0
+		}
+		if logged < limit {
+			logged += 1
+			return (true, report)
+		}
+		suppressed += 1
+		return (false, report)
+	}
+}
+
+/// Input detail lines: discrete changes immediately, stick and trigger changes at most once a second.
+public struct NVSTInputLogGate: Sendable {
+	private var lastDiscrete = ""
+	private var lastLine = ""
+	private var lastContinuousNs: UInt64 = 0
+
+	public init() {}
+
+	public mutating func shouldLog(discrete: String, line: String) -> Bool {
+		let now = DispatchTime.now().uptimeNanoseconds
+		if discrete != lastDiscrete {
+			lastDiscrete = discrete
+			lastLine = line
+			lastContinuousNs = now
+			return true
+		}
+		guard line != lastLine else { return false }
+		guard lastContinuousNs == 0 || now &- lastContinuousNs >= 1_000_000_000 else { return false }
+		lastLine = line
+		lastContinuousNs = now
+		return true
 	}
 }

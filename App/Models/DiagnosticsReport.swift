@@ -15,8 +15,9 @@ struct DiagnosticsReport {
 
 	func writeFile() async throws -> URL {
 		let summary = await MainActor.run { Self.summary(settings: settings, membership: membership, provider: provider) }
+		let keyLogs = Self.keyLogLines()
 		let logs = Self.logLines()
-		let text = redact(summary + "\n\n== Log since the app was opened ==\n" + logs.joined(separator: "\n") + "\n")
+		let text = redact(summary + "\n\n== Key diagnostics ==\n" + keyLogs.joined(separator: "\n") + "\n\n== Log since the app was opened ==\n" + logs.joined(separator: "\n") + "\n")
 
 		let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))
 		let url = FileManager.default.temporaryDirectory.appendingPathComponent("iPlayNow-diagnostics-\(stamp).txt")
@@ -57,6 +58,13 @@ struct DiagnosticsReport {
 
 	/// From the app's own copy of its log (AppLog) and NVSTKit's diagnostic buffer: the system
 	/// log can't be read back in App Store and TestFlight builds
+	/// Session, route, rumble and error lines. Kept apart from the input log so they survive a long session.
+	private static func keyLogLines() -> [String] {
+		NVSTDiagnosticLog.keySnapshot().map { line in
+			"\(stamp(line.date)) [key] \(line.text)"
+		}
+	}
+
 	private static func logLines() -> [String] {
 		let app = AppLogBuffer.shared.snapshot().map { line in
 			(line.date, "\(stamp(line.date)) [\(line.category)] \(line.level.rawValue) \(line.text)")

@@ -359,7 +359,7 @@ public final class NVSTStream: @unchecked Sendable {
 			},
 			prepareHid: { [weak self] capability in
 				self?.state.withLock { $0.hidCapability = capability }
-				NVSTDiagnosticLog.notice("hid capability mask=\(capability.map { String($0.raw, radix: 16) } ?? "none") helperSupportsDualShock=\(capability?.supportsDualShock4 ?? false) helperSupportsDualSense=\(capability?.supportsDualSense ?? false) bitsUnverified=yes")
+				NVSTDiagnosticLog.key("hid capability mask=\(capability.map { String($0.raw, radix: 16) } ?? "none") helperSupportsDualShock=\(capability?.supportsDualShock4 ?? false) helperSupportsDualSense=\(capability?.supportsDualSense ?? false) bitsUnverified=yes")
 				self?.input.setCapability(capability)
 				return self?.input.descriptorBitmap() ?? NvstGamepadPacket.connectedBitmap
 			},
@@ -382,7 +382,10 @@ public final class NVSTStream: @unchecked Sendable {
 	}
 
 	private func handleHaptics(_ events: [NvstHapticEvent]) {
-		guard let event = events.last(where: { $0.gamepadIndex == 0 }) else { return }
+		guard let event = events.last(where: { $0.gamepadIndex == 0 }) else {
+			NVSTDiagnosticLog.keyOnly("rumble drop source=0x010b reason=noSlot0 records=\(events.count)")
+			return
+		}
 		let low = Float(event.leftMotor) / 65_535
 		let high = Float(event.rightMotor) / 65_535
 		let duration = event.durationMilliseconds.map(String.init) ?? "none"
@@ -393,13 +396,18 @@ public final class NVSTStream: @unchecked Sendable {
 			state.rumbleGeneration &+= 1
 			return state.rumbleGeneration
 		}
-		guard let generation else { return }
+		guard let generation else {
+			NVSTDiagnosticLog.keyOnly("rumble drop source=0x010b reason=streamStopped")
+			return
+		}
 		let previousPlayed = state.withLock { state -> String in
 			let previous = state.lastPlayedRumble
 			state.lastPlayedRumble = "haptic-0x010b"
 			return previous
 		}
-		NVSTDiagnosticLog.notice("rumble callback source=haptic-0x010b low=\(low) high=\(high) generation=\(generation) previousLastPlayed=\(previousPlayed) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(routeSummary())")
+		NVSTDiagnosticLog.key("rumble callback source=haptic-0x010b low=\(low) high=\(high) generation=\(generation) previousLastPlayed=\(previousPlayed) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(routeSummary())")
+		NVSTDiagnosticLog.keyOnly("onRumble source=0x010b low=\(low) high=\(high)")
+		if onRumble == nil { NVSTDiagnosticLog.keyOnly("rumble drop source=0x010b reason=onRumbleUnset") }
 		onRumble?(low, high)
 		// A pulse holds the motors for its duration; a state record holds until the next record.
 		guard event.durationMilliseconds != nil, !event.isSilent else { return }
@@ -407,12 +415,21 @@ public final class NVSTStream: @unchecked Sendable {
 		rumbleQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
 			guard let self, self.state.withLock({ $0.rumbleGeneration == generation }) else { return }
 			self.state.withLock { $0.lastPlayedRumble = "pulse-stop" }
-			NVSTDiagnosticLog.notice("rumble callback source=pulse-stop low=0 high=0 generation=\(generation) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(self.routeSummary())")
+			NVSTDiagnosticLog.key("rumble callback source=pulse-stop low=0 high=0 generation=\(generation) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(self.routeSummary())")
+			NVSTDiagnosticLog.keyOnly("onRumble source=pulse-stop low=0 high=0")
+			if self.onRumble == nil { NVSTDiagnosticLog.keyOnly("rumble drop source=pulse-stop reason=onRumbleUnset") }
 			self.onRumble?(0, 0)
 		}
 	}
 
 	private func handleHidOutput(_ report: NvstHidPassthrough.Report) {
+		let expectedDevice = NvstSonyHidReport.deviceId()
+		if report.deviceId != expectedDevice {
+			NVSTDiagnosticLog.keyOnly("hid output note reason=deviceIdMismatch deviceId=\(report.deviceId) expected=\(expectedDevice) dispatched=yes")
+		}
+		if report.reportType != 2 {
+			NVSTDiagnosticLog.keyOnly("hid output note reason=reportTypeNotOutput reportType=\(report.reportType) dispatched=yes")
+		}
 		let bytes = [UInt8](report.data)
 		let reportId = bytes.first.map { String($0) } ?? "none"
 		let byte3 = bytes.count > 3 ? String(bytes[3]) : "none"
@@ -422,13 +439,25 @@ public final class NVSTStream: @unchecked Sendable {
 		let summary = routeSummary()
 		logRumbleSource("rumble source=hid reportId=\(reportId) byte3=\(byte3) byte4=\(byte4) byte5=\(byte5) flagBits=\(flags) \(summary)")
 		guard let rumble = NvstHidPassthrough.rumble(from: report) else {
-			NVSTDiagnosticLog.notice("hid output did not call onRumble deviceId=\(report.deviceId) reportType=\(report.reportType) length=\(report.data.count)")
+			let reason = Self.hidRumbleDropReason(report)
+			NVSTDiagnosticLog.keyOnly("hid output drop reason=\(reason) deviceId=\(report.deviceId) kind=\(report.kind) reportType=\(report.reportType) length=\(report.data.count)")
 			return
 		}
 		logRumbleParsed(source: "hid", low: rumble.low, high: rumble.high)
 		state.withLock { $0.lastPlayedRumble = "hid-output" }
-		NVSTDiagnosticLog.notice("rumble callback source=hid-output low=\(rumble.low) high=\(rumble.high) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(routeSummary())")
+		NVSTDiagnosticLog.key("rumble callback source=hid-output low=\(rumble.low) high=\(rumble.high) onRumbleCalled=yes note=ControllerFeedback may skip if rumble is disabled or there is no motor \(routeSummary())")
+		NVSTDiagnosticLog.keyOnly("onRumble source=hid low=\(rumble.low) high=\(rumble.high)")
+		if onRumble == nil { NVSTDiagnosticLog.keyOnly("rumble drop source=hid reason=onRumbleUnset") }
 		onRumble?(rumble.low, rumble.high)
+	}
+
+	private static func hidRumbleDropReason(_ report: NvstHidPassthrough.Report) -> String {
+		let bytes = [UInt8](report.data)
+		guard let reportId = bytes.first else { return "emptyReport" }
+		if reportId == 0x05, bytes.count < 6 { return "wrongLength" }
+		if reportId == 0x02, bytes.count < 5 { return "wrongLength" }
+		if reportId != 0x05, reportId != 0x02 { return "unparsedReportId" }
+		return "parseFailure"
 	}
 
 	private func logRumbleSource(_ line: String) {
@@ -438,7 +467,7 @@ public final class NVSTStream: @unchecked Sendable {
 			return true
 		}
 		guard changed else { return }
-		NVSTDiagnosticLog.notice("\(line) \(NVSTDiagnosticLog.monoStamp())")
+		NVSTDiagnosticLog.key("\(line) \(NVSTDiagnosticLog.monoStamp())")
 	}
 
 	private func logRumbleParsed(source: String, low: Float, high: Float) {
@@ -449,7 +478,7 @@ public final class NVSTStream: @unchecked Sendable {
 			return true
 		}
 		guard changed else { return }
-		NVSTDiagnosticLog.notice("\(line) \(NVSTDiagnosticLog.monoStamp())")
+		NVSTDiagnosticLog.key("\(line) \(NVSTDiagnosticLog.monoStamp())")
 	}
 
 	// MARK: - Audio pump
@@ -591,6 +620,7 @@ final class NVSTInputGate: @unchecked Sendable {
 	private var lastLoggedRoute: String?
 	private var lastLoggedSendDecision: String?
 	private var lastLoggedSentInput: String?
+	private var sentInputGate = NVSTInputLogGate()
 	private var sequence: UInt16 = 0
 	private var hidSequence: UInt16 = 0
 	private var hidCounter: UInt8 = 0
@@ -666,6 +696,7 @@ final class NVSTInputGate: @unchecked Sendable {
 			attachedHid = nil
 			lastLoggedRoute = nil
 			lastLoggedSentInput = nil
+			sentInputGate = NVSTInputLogGate()
 			lastLoggedSendDecision = nil
 			capabilityApplied = false
 			capabilityRead = false
@@ -691,26 +722,27 @@ final class NVSTInputGate: @unchecked Sendable {
 		let physical = route == .physicalDualSense ? "dualSense" : (route == .dualShock4 ? "dualShock4" : "none")
 		let routeLine = "requested=\(route) resolved=\(sentAs) fellBackToXInput=\(fellBack) mask=\(capability.map { String($0.raw, radix: 16) } ?? "none") physical=\(physical) sentAs=\(sentAs)"
 		if lastLoggedRoute != routeLine {
-			NVSTDiagnosticLog.notice("input route \(routeLine)")
+			NVSTDiagnosticLog.key("input route \(routeLine)")
+			if fellBack { NVSTDiagnosticLog.key("input fallback requested=\(route) sentAs=xinput mask=\(capability.map { String($0.raw, radix: 16) } ?? "none")") }
 			lastLoggedRoute = routeLine
 		}
 		let bitmap = hid == nil ? NvstGamepadPacket.connectedBitmap : NvstGamepadPacket.xinputBitmap(for: [])
 		if announcedBitmap != bitmap {
-			NVSTDiagnosticLog.notice("descriptor bitmap \(announcedBitmap.map { String($0, radix: 16) } ?? "none") -> \(String(bitmap, radix: 16))")
+			NVSTDiagnosticLog.key("descriptor bitmap \(announcedBitmap.map { String($0, radix: 16) } ?? "none") -> \(String(bitmap, radix: 16))")
 			_ = bundle.sendControl(NvstInputActivation.deviceDescriptor(
 				timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: bitmap))
 			announcedBitmap = bitmap
 		}
 		if attachedHid != hid {
-			NVSTDiagnosticLog.notice("hid registration \(attachedHid.map(String.init(describing:)) ?? "none") -> \(hid.map(String.init(describing:)) ?? "none")")
+			NVSTDiagnosticLog.key("hid registration \(attachedHid.map(String.init(describing:)) ?? "none") -> \(hid.map(String.init(describing:)) ?? "none")")
 			detachHid()
 			if let hid { attachHid(hid) }
 			attachedHid = hid
 			let product = hid.map { $0 == .dualSense ? NvstSonyHidReport.dualSenseProduct : NvstSonyHidReport.dualShock4Product }
 			if let hid {
-				NVSTDiagnosticLog.notice("hid device attached=\(hid) product=\(product.map { String($0, radix: 16) } ?? "none") deviceId=\(NvstSonyHidReport.deviceId()) fellBackToXInput=\(fellBack) physical=\(physical) sentAs=\(sentAs)")
+				NVSTDiagnosticLog.key("hid device attached=\(hid) product=\(product.map { String($0, radix: 16) } ?? "none") deviceId=\(NvstSonyHidReport.deviceId()) fellBackToXInput=\(fellBack) physical=\(physical) sentAs=\(sentAs)")
 			} else {
-				NVSTDiagnosticLog.notice("hid device detached product=none deviceId=\(NvstSonyHidReport.deviceId()) fellBackToXInput=\(fellBack) physical=\(physical) sentAs=\(sentAs)")
+				NVSTDiagnosticLog.key("hid device detached product=none deviceId=\(NvstSonyHidReport.deviceId()) fellBackToXInput=\(fellBack) physical=\(physical) sentAs=\(sentAs)")
 			}
 		}
 		var packet: NvstGamepadPacket?
@@ -790,7 +822,12 @@ final class NVSTInputGate: @unchecked Sendable {
 				line += " hidLeftX=\(bytes[1]) hidLeftY=\(bytes[2]) hidRightX=\(bytes[3]) hidRightY=\(bytes[4]) hidHat=\(face & 0x0f) hidFace=0x\(String(format: "%02x", face)) hidLeftTrigger=\(bytes[triggerIndex]) hidRightTrigger=\(bytes[triggerIndex + 1])"
 			}
 		}
-		guard line != lastLoggedSentInput else { return }
+		NVSTDiagnosticLog.noteInputSend(path: path)
+		if let summary = NVSTDiagnosticLog.takeInputSummaryIfDue() {
+			NVSTDiagnosticLog.notice("\(summary) \(NVSTDiagnosticLog.monoStamp())")
+		}
+		let discrete = "sent=\(sent) path=\(path) requested=\(route) resolved=\(resolved) fellBack=\(fellBack) buttons=\(latest.buttons) touchpad=\(latest.touchpadPressed)"
+		guard sentInputGate.shouldLog(discrete: discrete, line: line) else { return }
 		lastLoggedSentInput = line
 		NVSTDiagnosticLog.notice("\(line) \(NVSTDiagnosticLog.monoStamp())")
 	}

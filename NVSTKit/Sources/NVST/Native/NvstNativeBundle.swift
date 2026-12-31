@@ -535,23 +535,41 @@ public final class NvstNativeBundle: @unchecked Sendable {
         }
         if let haptics = NvstHapticEvent.parse(command) {
             // iPlayNow: log arrival only. Playback stays in the existing haptic callback.
+            if haptics.isEmpty {
+                NVSTDiagnosticLog.keyOnly("rumble 0x010b drop reason=parseFailure length=\(command.payload.count)")
+            }
+            for event in haptics {
+                let duration = event.durationMilliseconds.map(String.init) ?? "none"
+                NVSTDiagnosticLog.noteHapticArrival("rumble 0x010b arrival slot=\(event.gamepadIndex) left=\(event.leftMotor) right=\(event.rightMotor) duration=\(duration)")
+            }
             logRumbleArrival(kind: "haptic-0x010b", detail: haptics.map(\.summary).joined(separator: ";"))
             if !haptics.isEmpty { onHapticEvents?(haptics) }
+            else { NVSTDiagnosticLog.keyOnly("rumble 0x010b drop reason=noRecordsDispatched") }
             return
         }
         // iPlayNow: HID output shares command 0x206 with other remote-input events.
+        // Log the report before dispatch. Parsing is unchanged.
+        if Self.isHidOutputCandidate(command) {
+            Self.logHidOutputArrival(command)
+        }
         if let hid = NvstHidPassthrough.parseOutputReport(command) {
             let reportId = hid.data.first.map { String(format: "0x%02x", $0) } ?? "none"
             logRumbleArrival(kind: "hid-output", detail: "deviceId=\(hid.deviceId) reportType=\(hid.reportType) reportId=\(reportId) length=\(hid.data.count)")
+            if onHidOutput == nil {
+                NVSTDiagnosticLog.keyOnly("hid output drop reason=handlerUnset deviceId=\(hid.deviceId) reportType=\(hid.reportType) length=\(hid.data.count)")
+            }
             onHidOutput?(hid)
             return
+        }
+        if Self.isHidOutputCandidate(command) {
+            NVSTDiagnosticLog.keyOnly("hid output drop reason=parseFailure length=\(command.payload.count) head=\(NVSTDiagnosticLog.hexPrefix(command.payload))")
         }
         // iPlayNow: log the host answer to a HID device change. This does not change routing.
         if let change = NvstHidPassthrough.ChangeResponse.parse(command) {
             NVSTDiagnosticLog.notice("hid change ack event=0x1a deviceId=\(change.deviceId) status=\(change.status) field=\(change.field) requestId=\(change.requestId) \(NVSTDiagnosticLog.monoStamp())")
         }
         // iPlayNow: a 0x206 payload that starts as a HID event but does not parse is logged and
-        // then left on the existing fall-through path.
+        // then left on the existing fall-through path. The drop reason is recorded above.
         if command.code == .remoteInput, command.payload.count >= 4 {
             var reader = NvstByteReader(command.payload)
             if let type = try? reader.u32LE(), type == NvstHidPassthrough.Report.eventType {
@@ -571,6 +589,30 @@ public final class NvstNativeBundle: @unchecked Sendable {
         }
         guard let cursor = NvstRemoteCursor.from(command) else { return }
         onRemoteCursor?(cursor)
+    }
+
+    /// iPlayNow: a remote-input payload whose first word is the HID report event type.
+    private static func isHidOutputCandidate(_ command: NvstControlCommand) -> Bool {
+        guard command.code == .remoteInput, command.payload.count >= 4 else { return false }
+        var reader = NvstByteReader(command.payload)
+        return (try? reader.u32LE()) == NvstHidPassthrough.Report.eventType
+    }
+
+    /// iPlayNow: raw HID output bytes, logged before parse and dispatch.
+    private static func logHidOutputArrival(_ command: NvstControlCommand) {
+        let payload = command.payload
+        var deviceId = "none"
+        var kind = "none"
+        var reportType = "none"
+        var report = Data()
+        if payload.count >= 7 {
+            deviceId = String(payload[payload.startIndex + 4])
+            kind = String(payload[payload.startIndex + 5])
+            reportType = String(payload[payload.startIndex + 6])
+            report = Data(payload.dropFirst(7))
+        }
+        let reportId = report.first.map { String($0) } ?? "none"
+        NVSTDiagnosticLog.noteHidArrival("hid output arrival reportId=\(reportId) length=\(report.count) payloadLength=\(payload.count) deviceId=\(deviceId) kind=\(kind) reportType=\(reportType) head=\(NVSTDiagnosticLog.hexPrefix(report))")
     }
 
     /// iPlayNow: records when a rumble source arrived and how it lines up with the other source.

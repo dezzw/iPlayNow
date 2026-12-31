@@ -1,4 +1,5 @@
 import Foundation
+import NVSTKit
 import os
 
 /// The app's log: goes to the system log as before, and keeps the recent lines in memory
@@ -33,6 +34,9 @@ struct AppLog: Sendable {
 		// Debug lines are too chatty to keep
 		guard level != .debug else { return }
 		AppLogBuffer.shared.append(AppLogLine(date: Date(), category: category, level: level, text: text))
+		if level == .error || level == .fault {
+			NVSTDiagnosticLog.rememberKey("error category=\(category) \(text)")
+		}
 	}
 }
 

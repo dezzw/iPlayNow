@@ -1,5 +1,6 @@
 import CoreHaptics
 import GameController
+import NVSTKit
 import os
 import QuartzCore
 
@@ -57,6 +58,8 @@ final class ControllerFeedback {
 	/// What rumble wants, per side (level, sharpness); the phone plays the strongest
 	private var rumbleOut: [(Float, Float)] = [(0, 0.5), (0, 0.5)]
 	private var motorsEnabled = true
+	/// Set on the feedback queue when a controller is attached. Logging only.
+	private var attachedController = false
 	private var phoneScale: Float = 1
 	private var controllerScale: Float = 1
 	private var controllerInterval: CFTimeInterval = 1.0 / 25
@@ -85,7 +88,13 @@ final class ControllerFeedback {
 		self.controller = controller
 		let haptics = controller?.haptics
 		let localities = haptics?.supportedLocalities ?? []
+		if controller == nil {
+			NVSTDiagnosticLog.key("rumble feedback attach controller=none")
+		} else if haptics == nil {
+			NVSTDiagnosticLog.key("rumble feedback attach haptics=none")
+		}
 		let summary: String = queue.sync {
+			attachedController = controller != nil
 			if let haptics {
 				if localities.contains(.leftHandle) && localities.contains(.rightHandle) {
 					handles = [.leftHandle, .rightHandle].compactMap { Motor(haptics: haptics, locality: $0, queue: queue) }
@@ -99,12 +108,14 @@ final class ControllerFeedback {
 			return "\(handles.count) rumble motor(s), phone haptics \(phone != nil ? "yes" : "no"), controller haptics [\(localities.map(\.rawValue).sorted().joined(separator: ", "))]"
 		}
 		log.notice("Feedback: \(summary, privacy: .public)")
+		NVSTDiagnosticLog.key("rumble feedback ready \(summary)")
 	}
 
 	/// Stops the motors and lets go of the controller
 	func detach() {
 		controller = nil
 		queue.sync {
+			NVSTDiagnosticLog.key("rumble feedback stopped handles=\(handles.count) phone=\(phone != nil ? "yes" : "no")")
 			(handles + [phone].compactMap { $0 }).forEach { $0.stop() }
 			handles = []
 			phone = nil
@@ -129,7 +140,12 @@ final class ControllerFeedback {
 	/// Queue
 	private func drive(left: Float, right: Float, sharpness: (Float, Float)) {
 		guard motorsEnabled, !handles.isEmpty || phone != nil else {
-			log.notice("rumble drive skipped motorsEnabled=\(self.motorsEnabled, privacy: .public) handles=\(self.handles.count, privacy: .public) phone=\(self.phone != nil, privacy: .public)")
+			let reason: String
+			if !motorsEnabled { reason = "rumbleDisabled" }
+			else if !attachedController { reason = "noController" }
+			else { reason = "noHapticsOrMotor" }
+			log.notice("rumble drive skipped reason=\(reason, privacy: .public) motorsEnabled=\(self.motorsEnabled, privacy: .public) handles=\(self.handles.count, privacy: .public) phone=\(self.phone != nil, privacy: .public)")
+			NVSTDiagnosticLog.keyOnly("rumble drive skipped reason=\(reason) motorsEnabled=\(motorsEnabled) handles=\(handles.count) phone=\(phone != nil ? "yes" : "no")")
 			return
 		}
 		log.notice("rumble drive applied left=\(left, privacy: .public) right=\(right, privacy: .public) handles=\(self.handles.count, privacy: .public) phone=\(self.phone != nil, privacy: .public)")
@@ -202,8 +218,10 @@ private final class Motor {
 	convenience init?(haptics: GCDeviceHaptics, locality: GCHapticsLocality, queue: DispatchQueue) {
 		guard let engine = haptics.createEngine(withLocality: locality) else {
 			log.error("Haptics (\(locality.rawValue, privacy: .public)): the controller has no engine for it")
+			NVSTDiagnosticLog.key("rumble engine create failed locality=\(locality.rawValue) error=noEngine")
 			return nil
 		}
+		NVSTDiagnosticLog.key("rumble engine create ok locality=\(locality.rawValue)")
 		self.init(engine: engine, name: locality.rawValue, isController: true, queue: queue)
 	}
 
@@ -217,6 +235,7 @@ private final class Motor {
 			return Motor(engine: engine, name: "phone", isController: false, queue: queue)
 		} catch {
 			log.error("Phone haptics: \(error.localizedDescription, privacy: .public)")
+			NVSTDiagnosticLog.key("rumble engine create failed locality=phone error=\(error.localizedDescription)")
 			return nil
 		}
 	}
@@ -232,8 +251,10 @@ private final class Motor {
 		engine.resetHandler = { [weak self] in queue.async { self?.needsRestart = true } }
 		do {
 			try start()
+			NVSTDiagnosticLog.key("rumble player create ok locality=\(name)")
 		} catch {
 			log.error("Haptics (\(name, privacy: .public)): \(error.localizedDescription, privacy: .public)")
+			NVSTDiagnosticLog.key("rumble player create failed locality=\(name) error=\(error.localizedDescription)")
 			return nil
 		}
 	}
@@ -329,6 +350,7 @@ private final class Motor {
 		do {
 			try update()
 		} catch {
+			NVSTDiagnosticLog.keyOnly("rumble update threw locality=\(name) error=\(error.localizedDescription)")
 			logOnce(error)
 		}
 	}
@@ -351,8 +373,10 @@ private final class Motor {
 		do {
 			try start()
 			needsRestart = false
+			NVSTDiagnosticLog.key("rumble player recreated locality=\(name)")
 			return true
 		} catch {
+			NVSTDiagnosticLog.key("rumble player recreate failed locality=\(name) error=\(error.localizedDescription)")
 			return false
 		}
 	}
@@ -363,6 +387,7 @@ private final class Motor {
 		guard line != lastMotorLog else { return }
 		lastMotorLog = line
 		log.notice("\(line, privacy: .public)")
+		NVSTDiagnosticLog.rememberKey(line)
 	}
 
 	func set(intensity: Float, sharpness: Float) {
@@ -380,6 +405,7 @@ private final class Motor {
 
 	func stop() {
 		stopped = true
+		NVSTDiagnosticLog.key("rumble player stopped locality=\(name)")
 		if playing { try? player?.stop(atTime: CHHapticTimeImmediate) }
 		playing = false
 		player = nil

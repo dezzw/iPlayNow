@@ -68,6 +68,7 @@ final class ControllerInput {
 	private var observers: [NSObjectProtocol] = []
 	private var comboTimer: Timer?
 	private var lastPad = NVSTGamepad()
+	private var receivedInputGate = NVSTInputLogGate()
 	/// When the controller's motion sensors last reported. They report continuously,
 	/// so a gap means the controller (or Bluetooth) went quiet, not that nothing moved.
 	private var lastControllerMotion: CFTimeInterval?
@@ -230,7 +231,11 @@ final class ControllerInput {
 		state.touchpadPressed = touchpad
 
 		if state != lastPad {
-			log.notice("input received source=physical \(state.diagnosticSummary(), privacy: .public) \(NVSTDiagnosticLog.monoStamp(), privacy: .public)")
+			let line = "input received source=physical \(state.diagnosticSummary())"
+			let discrete = "buttons=\(state.buttons) touchpad=\(state.touchpadPressed)"
+			if receivedInputGate.shouldLog(discrete: discrete, line: line) {
+				log.notice("\(line, privacy: .public) \(NVSTDiagnosticLog.monoStamp(), privacy: .public)")
+			}
 		}
 		lastPad = state
 		onPad?(state)

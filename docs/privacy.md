@@ -33,7 +33,7 @@ NVIDIA's [privacy policy](https://www.nvidia.com/en-us/about-nvidia/privacy-poli
 
 ## Diagnostics
 
-**Settings › Share diagnostics** creates a plain-text report only when you tap it, and you choose where it goes (for example, attached to a GitHub issue). The report includes the app's logs since it was opened, including stream rumble, controller-route diagnostics, and the controller buttons, sticks, directional pad and triggers the app received and sent. IP addresses, IDs, sign-in tokens and your account's name and email are removed before you see it. Nothing is sent automatically. See [Help and troubleshooting](troubleshooting.md).
+**Settings › Share diagnostics** creates a plain-text report only when you tap it, and you choose where it goes (for example, attached to a GitHub issue). The report starts with key diagnostics for the session, controller route, rumble and errors, then the app's logs since it was opened. Controller buttons are included when they change. Stick and trigger values are included at most once a second. IP addresses, IDs, sign-in tokens and your account's name and email are removed before you see it. Nothing is sent automatically. See [Help and troubleshooting](troubleshooting.md).
 
 ## Children
 

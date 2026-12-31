@@ -152,7 +152,10 @@ struct StreamView: View {
 			revealFGButton()
 			askAboutHomeButtonOnce()
 		}
-		.onChange(of: settingsStore.settings.virtualControls) { _, _ in sessionControlsMode = nil }
+		.onChange(of: settingsStore.settings.virtualControls) { _, mode in
+			sessionControlsMode = nil
+			session?.setVirtualControlsChosen(mode != .never)
+		}
 		.onChange(of: phone.isHot) { _, hot in
 			if hot, settings.fps > 30 { flashHeatWarning() }
 		}
@@ -1083,7 +1086,10 @@ struct StreamView: View {
 				if let sessionControlsOverride {
 					Section {
 						LabeledContent("Virtual controls this session", value: sessionControlsOverride.label)
-						Button("Use saved virtual controls setting") { sessionControlsMode = nil }
+						Button("Use saved virtual controls setting") {
+							sessionControlsMode = nil
+							session?.setVirtualControlsChosen(settingsStore.settings.virtualControls != .never)
+						}
 							.gamepadRow("sessionControls")
 					}
 				}

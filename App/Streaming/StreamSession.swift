@@ -392,6 +392,13 @@ final class StreamSession {
 		sendPad()
 	}
 
+	/// Mid-session Virtual controls change. A connected physical controller keeps the device; the flag is used on the next unplug.
+	func setVirtualControlsChosen(_ chosen: Bool) {
+		guard chosen != virtualControlsChosen else { return }
+		virtualControlsChosen = chosen
+		sendPad()
+	}
+
 	func apply(_ new: StreamSettings) {
 		settings = new
 		input.gyroAimEnabled = new.gyroAim != .off

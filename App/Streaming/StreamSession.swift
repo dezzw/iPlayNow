@@ -562,7 +562,7 @@ final class StreamSession {
 		case .dualShock4: return .dualShock4
 		case .other: return .xinput
 		case .none:
-			guard virtualControlsChosen, !physicalControllerSeen else { return .none }
+			guard virtualControlsChosen else { return .none }
 			if settings.virtualLayout == .playStation { return .dualSense }
 			return .xinput
 		}

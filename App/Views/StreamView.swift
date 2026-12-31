@@ -373,8 +373,8 @@ struct StreamView: View {
 		session.input.onMenuCombo = { showMenu = true }
 		self.session = session
 		session.virtualControlsVisible = showsVirtualControls
-		let mode = sessionControlsMode ?? settings.virtualControls
-		session.virtualControlsChosen = mode != .never
+		// Always show counts as choosing virtual. A session that started with a physical controller and no prompt did not choose virtual.
+		session.virtualControlsChosen = settings.virtualControls == .always || sessionControlsMode == .auto
 		session.start()
 	}
 

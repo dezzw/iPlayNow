@@ -165,6 +165,7 @@ final class StreamSession {
 		teardown()
 		cancelReconnect()
 		canReconnect = false
+		physicalControllerSeen = false
 		state = .launching
 		launch.start()
 	}

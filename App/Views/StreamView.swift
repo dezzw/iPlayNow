@@ -355,6 +355,14 @@ struct StreamView: View {
 		DeviceLayout.interfaceOrientation(in: AppDelegate.orientationWindowScene())
 	}
 
+	/// Play again and Try again start a new session, so the no-controller prompt can run again.
+	private func restartSessionChoice() {
+		session?.stop()
+		session = nil
+		sessionControlsMode = nil
+		update()
+	}
+
 	private func startSession() {
 		bitrateKey = LocalNetwork.currentKey()
 		if let learnedBitrate { log.notice("Auto bitrate: using \(learnedBitrate) Mbps learned for this network") }
@@ -756,7 +764,7 @@ struct StreamView: View {
 					if session.canReconnect {
 						Button("Reconnect") { session.reconnect() }.buttonStyle(.borderedProminent)
 					} else {
-						Button("Play again") { session.playAgain() }.buttonStyle(.borderedProminent)
+						Button("Play again") { restartSessionChoice() }.buttonStyle(.borderedProminent)
 					}
 				}
 			}
@@ -805,7 +813,7 @@ struct StreamView: View {
 				Text(message).multilineTextAlignment(.center).frame(maxWidth: 420)
 				HStack {
 					Button("Close") { endStream() }.buttonStyle(.bordered)
-					Button("Try again") { session.playAgain() }.buttonStyle(.borderedProminent)
+					Button("Try again") { restartSessionChoice() }.buttonStyle(.borderedProminent)
 				}
 			}
 		}

@@ -253,12 +253,7 @@ public final class NVSTStream: @unchecked Sendable {
 	}
 
 	private static func fellBackToXInput(route: NVSTInputRoute, capability: NvstHidPassthrough.SeatCapability?) -> Bool {
-		switch route {
-		case .xinput: return false
-		case .dualShock4: return capability?.supportsDualShock4 != true
-		case .dualSense: return capability?.supportsDualSense != true
-		case .physicalDualSense: return capability?.supportsDualSense != true && capability?.supportsDualShock4 != true
-		}
+		route != .xinput && NVSTInputRoute.resolvedHidRoute(route, capability: capability) == nil
 	}
 
 	/// Any thread. An absolute pointer position, `x`/`y` within a `width`×`height` space covering
@@ -858,6 +853,7 @@ final class NVSTInputGate: @unchecked Sendable {
 public enum NVSTInputRoute: Equatable, Sendable {
 	case xinput
 	case dualShock4
+	/// Virtual PlayStation layout with no physical controller. Resolves like a physical DualSense.
 	case dualSense
 	/// Physical DualSense. Native DualSense HID when the seat allows DualSense, otherwise DualShock 4 HID when the seat allows DualShock 4.
 	case physicalDualSense
@@ -867,8 +863,7 @@ public enum NVSTInputRoute: Equatable, Sendable {
 		switch route {
 		case .xinput: return nil
 		case .dualShock4: return capability?.supportsDualShock4 == true ? .dualShock4 : nil
-		case .dualSense: return capability?.supportsDualSense == true ? .dualSense : nil
-		case .physicalDualSense:
+		case .dualSense, .physicalDualSense:
 			if capability?.supportsDualSense == true { return .dualSense }
 			if capability?.supportsDualShock4 == true { return .dualShock4 }
 			return nil

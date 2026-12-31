@@ -491,7 +491,7 @@ private struct VirtualControlsSettingsPage: View {
 					}
 					.gamepadRow("layout")
 				} footer: {
-					Text("Xbox is the default. PlayStation changes the on-screen buttons to Cross, Circle, Square, Triangle, L1, R1, L2 and R2. With no controller connected, PlayStation is sent as a DualSense. A connected Xbox, Backbone or other controller still goes through as Xbox.")
+					Text("Xbox is the default. PlayStation changes the on-screen buttons to Cross, Circle, Square, Triangle, L1, R1, L2 and R2. With no controller connected, PlayStation is sent as a DualSense when GeForce NOW allows DualSense, and as a DualShock 4 when it allows DualShock 4 but not DualSense. A connected Xbox, Backbone or other controller still goes through as Xbox.")
 				}
 				Section {
 					Picker("Size", selection: $settings.controlsSize) {

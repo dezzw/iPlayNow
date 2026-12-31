@@ -232,7 +232,7 @@ struct StreamSettings: Codable, Equatable {
 	/// Bluetooth packet on the link the controller's input uses; too many can stall input.
 	var controllerRumbleRate: Double = 25
 	var virtualControls: VirtualControlsMode = .auto
-	/// Default Xbox. PlayStation changes the on-screen icons and, with no physical controller, reports as DualSense.
+	/// Default Xbox. PlayStation changes the on-screen icons and, with no physical controller, is sent as DualSense or DualShock 4 when GeForce NOW allows that type.
 	var virtualLayout: VirtualControlsLayout = .xbox
 	var controlsSize: ControlsSize = .medium
 	/// 0.2...1, multiplies the virtual controls' own transparency

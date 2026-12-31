@@ -87,7 +87,7 @@ final class StreamSession {
 	@ObservationIgnored private var physicalPad = NVSTGamepad()
 	@ObservationIgnored private var virtualPad = VirtualPadState()
 	@ObservationIgnored private var controllerKind: PhysicalControllerKind = .none
-	/// Whether the on-screen controls are visible. Routing does not depend on this.
+	/// Whether the on-screen controls are visible. Logged with the route; it does not choose the route.
 	@ObservationIgnored var virtualControlsVisible = false
 	@ObservationIgnored private var lastLoggedInputRoute: NVSTInputRoute?
 	@ObservationIgnored private var lastLoggedControllerSupport: String?
@@ -548,7 +548,7 @@ final class StreamSession {
 
 	/// Physical PlayStation pads use HID. A physical Xbox, Backbone, MFi or unknown pad stays on XInput
 	/// even when the virtual layout is PlayStation. With no physical pad, the PlayStation layout
-	/// requests DualSense whether or not the on-screen controls are visible. The seat capability then chooses DualSense, DualShock 4, or Xbox.
+	/// requests DualSense even while the on-screen controls are hidden. The seat capability then chooses DualSense, DualShock 4, or Xbox.
 	private func inputRoute() -> NVSTInputRoute {
 		switch controllerKind {
 		case .dualSense: return .physicalDualSense

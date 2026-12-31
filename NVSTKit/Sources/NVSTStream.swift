@@ -609,6 +609,8 @@ final class NVSTInputGate: @unchecked Sendable {
 	private var clock: NvstSessionClock?
 	private var latest = NVSTGamepad()
 	private var route = NVSTInputRoute.xinput
+	/// False until the app sends a route. The default `.xinput` is not a decided route.
+	private var routeKnown = false
 	private var capability: NvstHidPassthrough.SeatCapability?
 	private var capabilityApplied = false
 	private var capabilityRead = false
@@ -662,6 +664,7 @@ final class NVSTInputGate: @unchecked Sendable {
 		queue.async { [self] in
 			latest = pad
 			self.route = route
+			self.routeKnown = true
 			transmit()
 		}
 	}
@@ -679,6 +682,7 @@ final class NVSTInputGate: @unchecked Sendable {
 			if sendingNeutral, bundle != nil {
 				latest = NVSTGamepad()
 				route = .xinput
+				routeKnown = true
 				teardownNeutralSend = true
 				transmit()
 				teardownNeutralSend = false
@@ -696,6 +700,7 @@ final class NVSTInputGate: @unchecked Sendable {
 			lastLoggedSendDecision = nil
 			capabilityApplied = false
 			capabilityRead = false
+			routeKnown = false
 			bundle = nil
 			clock = nil
 		}
@@ -712,6 +717,7 @@ final class NVSTInputGate: @unchecked Sendable {
 			logSentInput(sent: false, path: "capabilityUnknown", resolved: "none", fellBack: false, xinput: nil, hidReport: nil)
 			return
 		}
+		if !routeKnown, !teardownNeutralSend { return }
 		let hid = resolvedHidRoute()
 		let fellBack = route != .xinput && hid == nil
 		let sentAs = hid.map(String.init(describing:)) ?? "xinput"
@@ -1148,9 +1154,8 @@ actor NVSTRunner {
 		let capability = rtsp?.hidCapability
 		NVSTDiagnosticLog.notice("hid timing event=activateInput rtspAssigned=\(rtspAssigned ? "yes" : "no") capabilityEmpty=\(capability == nil ? "yes" : "no") readRtspBeforeAssign=\(rtspAssigned ? "no" : "yes") \(NVSTDiagnosticLog.monoStamp())")
 		// Capability is unread until the RTSP session is stored. Do not treat that as a finished read.
-		let bitmap = rtspAssigned ? events.prepareHid(capability) : NvstGamepadPacket.connectedBitmap
-		_ = bundle.sendControl(NvstInputActivation.deviceDescriptor(timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: bitmap))
-		events.noteDescriptor(bitmap)
+		// The first gamepad descriptor is sent by the input gate once the capability and the route are both known.
+		if rtspAssigned { _ = events.prepareHid(capability) }
 		_ = bundle.sendControl(NvstInputActivation.mouseCursorCapture(isEnabled: true))
 		_ = bundle.sendControl(NvstInputActivation.mimicRemoteCursor(isEnabled: true))
 		_ = bundle.sendControl(.windowStateChange()); _ = bundle.sendControl(.systemStateChange())
@@ -1161,9 +1166,9 @@ actor NVSTRunner {
 		events.inputActivated(bundle, clock, capability)
 	}
 
-	/// Input can activate before `negotiate()` returns and `rtsp` is stored. That activation saved an
-	/// empty capability and sent the matching descriptor. Once the session is stored, read the seat
-	/// capability again and let the input gate send the descriptor and reports for the real route.
+	/// Input can activate before `negotiate()` returns and `rtsp` is stored. That activation did not
+	/// read the seat capability and did not send a gamepad descriptor. Once the session is stored,
+	/// read the capability and let the input gate send the descriptor for the decided route.
 	/// A capability that is still absent after the session is stored keeps the existing fallback.
 	private func applyHidCapabilityAfterRtsp() {
 		guard activatedInput, activatedBeforeRtsp, let bundle, bundle.isInputReady else { return }

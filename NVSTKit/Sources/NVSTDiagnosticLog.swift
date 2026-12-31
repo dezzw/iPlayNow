@@ -88,15 +88,11 @@ public enum NVSTDiagnosticLog {
 
 	/// Space-separated hex. Each byte is two characters, so the export redactor does not treat the run as base64.
 	public static func hexPrefix(_ data: Data, count: Int = 12) -> String {
-		hexBytes(data.prefix(count))
+		hexBytes(Data(data.prefix(count)))
 	}
 
 	/// Full payload as space-separated hex. The spaces keep the export redactor from treating it as one hex or base64 run.
 	public static func hexBytes(_ data: Data) -> String {
-		hexBytes(data[...])
-	}
-
-	private static func hexBytes(_ data: Data.SubSequence) -> String {
 		if data.isEmpty { return "none" }
 		return data.map { String(format: "%02x", $0) }.joined(separator: " ")
 	}

@@ -626,6 +626,8 @@ final class NVSTInputGate: @unchecked Sendable {
 	private var announcedBitmap: UInt16?
 	private var attachedHid: NVSTInputRoute?
 	private var lastRequestedRoute: NVSTInputRoute?
+	/// A gamepad descriptor or HID device was registered at least once in this gate.
+	private var padEverRegistered = false
 	private var heldButtons: Set<NVSTMouseButton> = []
 
 	func setCapability(_ capability: NvstHidPassthrough.SeatCapability?) {
@@ -685,9 +687,9 @@ final class NVSTInputGate: @unchecked Sendable {
 	func deactivate(sendingNeutral: Bool) {
 		queue.sync {
 			if sendingNeutral, bundle != nil {
-				// Provisional: no-pad sessions skip the teardown neutral packet so they do not register XInput.
-				let skipNeutral = route == .none
-				NVSTDiagnosticLog.key("teardown neutral \(skipNeutral ? "skipped" : "sent") route=\(route)")
+				// Skip the neutral packet only when this session never registered a pad.
+				let skipNeutral = !padEverRegistered
+				NVSTDiagnosticLog.key("teardown neutral \(skipNeutral ? "skipped" : "sent") padEverRegistered=\(padEverRegistered ? "yes" : "no") route=\(route)")
 				if !skipNeutral {
 					latest = NVSTGamepad()
 					route = .xinput
@@ -748,16 +750,16 @@ final class NVSTInputGate: @unchecked Sendable {
 			_ = bundle.sendControl(NvstInputActivation.deviceDescriptor(
 				timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: bitmap))
 			announcedBitmap = bitmap
+			padEverRegistered = true
 		}
-		if let lastRequestedRoute, lastRequestedRoute != route, attachedHid == hid {
-			NVSTDiagnosticLog.key("hid registration kept resolved=\(hid.map(String.init(describing:)) ?? "xinput") requested=\(lastRequestedRoute) -> \(route)")
-		}
+		let requestedChanged = lastRequestedRoute != nil && lastRequestedRoute != route
 		lastRequestedRoute = route
-		if attachedHid != hid {
-			NVSTDiagnosticLog.key("hid registration \(attachedHid.map(String.init(describing:)) ?? "none") -> \(hid.map(String.init(describing:)) ?? "none")")
+		if requestedChanged || attachedHid != hid {
+			NVSTDiagnosticLog.key("hid registration \(attachedHid.map(String.init(describing:)) ?? "none") -> \(hid.map(String.init(describing:)) ?? "none") requestedChanged=\(requestedChanged ? "yes" : "no")")
 			detachHid()
 			if let hid { attachHid(hid) }
 			attachedHid = hid
+			if hid != nil { padEverRegistered = true }
 			let product = hid.map { $0 == .dualSense ? NvstSonyHidReport.dualSenseProduct : NvstSonyHidReport.dualShock4Product }
 			if let hid {
 				NVSTDiagnosticLog.key("hid device attached=\(hid) product=\(product.map { String($0, radix: 16) } ?? "none") deviceId=\(NvstSonyHidReport.deviceId()) fellBackToXInput=\(fellBack) physical=\(physical) sentAs=\(sentAs)")
@@ -862,6 +864,11 @@ final class NVSTInputGate: @unchecked Sendable {
 			NVSTDiagnosticLog.key("hid registration \(attachedHid.map(String.init(describing:)) ?? "none") -> none")
 			detachHid()
 			attachedHid = nil
+		}
+		if let announcedBitmap, announcedBitmap != 0, let bundle, let clock {
+			NVSTDiagnosticLog.key("descriptor bitmap \(String(announcedBitmap, radix: 16)) -> 0")
+			_ = bundle.sendControl(NvstInputActivation.deviceDescriptor(
+				timestampMicroseconds: clock.elapsedMicroseconds(), connectedBitmap: 0))
 		}
 		announcedBitmap = nil
 		logSentInput(sent: false, path: "none", resolved: "none", fellBack: false, xinput: nil, hidReport: nil)

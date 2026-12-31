@@ -14,7 +14,7 @@ An Xbox layout with coloured A, B, X and Y buttons, or a PlayStation layout with
 
 ## No controller connected
 
-If a game starts with no controller connected, it waits and asks. Turn a controller on and the game starts straight away, or choose **Use virtual controls** or **Start without controls** for that session. **Start without controls** does not register a controller. This screen is skipped when **Show virtual controls** is set to Always show, and that counts as using virtual controls.
+If a game starts with no controller connected, it waits and asks. Turn a controller on and the game starts straight away, or choose **Use virtual controls** or **Start without controls** for that session. **Start without controls** does not register a controller. If a physical controller disconnects during the session, the controller is removed and not replaced by the virtual layout. This screen is skipped when **Show virtual controls** is set to Always show, and that counts as using virtual controls.
 
 ## Touch as a mouse
 

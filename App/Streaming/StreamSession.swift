@@ -91,6 +91,8 @@ final class StreamSession {
 	@ObservationIgnored var virtualControlsVisible = false
 	/// True when this session uses virtual controls: the start prompt chose them, or Show is Always.
 	@ObservationIgnored var virtualControlsChosen = false
+	/// A physical controller has been connected during this session. After it disconnects, no pad is registered.
+	@ObservationIgnored private var physicalControllerSeen = false
 	@ObservationIgnored private var lastLoggedInputRoute: NVSTInputRoute?
 	@ObservationIgnored private var lastLoggedControllerSupport: String?
 	@ObservationIgnored private var lastLoggedVirtualMerge: String?
@@ -239,9 +241,11 @@ final class StreamSession {
 		}
 		input.onKind = { [weak self] kind in
 			self?.controllerKind = kind
+			if kind != .none { self?.physicalControllerSeen = true }
 			self?.sendPad()
 		}
 		controllerKind = input.kind
+		if controllerKind != .none { physicalControllerSeen = true }
 		input.onGyroAim = { [weak self] gyro, ts in self?.gyroAimed(gyro: gyro, timestamp: ts) }
 		input.start()
 
@@ -557,7 +561,7 @@ final class StreamSession {
 		case .dualShock4: return .dualShock4
 		case .other: return .xinput
 		case .none:
-			guard virtualControlsChosen else { return .none }
+			guard virtualControlsChosen, !physicalControllerSeen else { return .none }
 			if settings.virtualLayout == .playStation { return .dualSense }
 			return .xinput
 		}

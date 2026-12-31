@@ -17,7 +17,9 @@ struct DiagnosticsReport {
 		let summary = await MainActor.run { Self.summary(settings: settings, membership: membership, provider: provider) }
 		let keyLogs = Self.keyLogLines()
 		let logs = Self.logLines()
-		let text = redact(summary + "\n\n== Key diagnostics ==\n" + keyLogs.joined(separator: "\n") + "\n\n== Log since the app was opened ==\n" + logs.joined(separator: "\n") + "\n")
+		var text = redact(summary + "\n\n== Key diagnostics ==\n" + keyLogs.joined(separator: "\n") + "\n\n== Log since the app was opened ==\n" + logs.joined(separator: "\n") + "\n")
+		// The commit SHA is 40 hex characters, which the redactor would replace. Insert it after redaction.
+		text = text.replacingOccurrences(of: "Built commit: pending", with: "Built commit: \(AppInfo.builtCommit)")
 
 		let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))
 		let url = FileManager.default.temporaryDirectory.appendingPathComponent("iPlayNow-diagnostics-\(stamp).txt")
@@ -42,6 +44,7 @@ struct DiagnosticsReport {
 		return """
 		== iPlayNow diagnostics ==
 		App: \(AppInfo.version), source \(AppInfo.sourceRef)
+		Built commit: pending
 		iOS: \(UIDevice.current.systemVersion)
 		Model: \(DeviceLayout.modelIdentifier)
 		Scene screen: \(size(sceneScreen?.bounds.size))pt, \(size(sceneScreen?.nativeBounds.size))px, scale \(sceneScreen?.scale ?? 0), native scale \(sceneScreen?.nativeScale ?? 0), max \(sceneScreen?.maximumFramesPerSecond ?? 0) Hz, EDR headroom \(sceneScreen?.potentialEDRHeadroom ?? 0)

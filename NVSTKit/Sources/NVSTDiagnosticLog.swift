@@ -29,6 +29,12 @@ public enum NVSTDiagnosticLog {
 	private static var sendPaths: [String: Int] = [:]
 	private static var summaryWindowNs: UInt64 = 0
 
+	private static var lastHapticRaw = ""
+	private static var hapticRawRepeats = 0
+	private static var inboundCounts: [String: Int] = [:]
+	private static var inboundWindowNs: UInt64 = 0
+	private static let inboundWindowLengthNs: UInt64 = 15_000_000_000
+
 	/// Writes the system log and keeps the line for Share diagnostics. Any thread.
 	public static func notice(_ text: String) {
 		logger.notice("\(text, privacy: .public)")
@@ -82,9 +88,72 @@ public enum NVSTDiagnosticLog {
 
 	/// Space-separated hex. Each byte is two characters, so the export redactor does not treat the run as base64.
 	public static func hexPrefix(_ data: Data, count: Int = 12) -> String {
-		let bytes = [UInt8](data.prefix(count))
-		if bytes.isEmpty { return "none" }
-		return bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
+		hexBytes(data.prefix(count))
+	}
+
+	/// Full payload as space-separated hex. The spaces keep the export redactor from treating it as one hex or base64 run.
+	public static func hexBytes(_ data: Data) -> String {
+		hexBytes(data[...])
+	}
+
+	private static func hexBytes(_ data: Data.SubSequence) -> String {
+		if data.isEmpty { return "none" }
+		return data.map { String(format: "%02x", $0) }.joined(separator: " ")
+	}
+
+	/// Records one 0x010b payload before it is parsed. A repeated payload only increments the repeat count.
+	public static func noteHapticRaw(kind: String, declared: String, actual: Int, hex: String) {
+		let signature = "kind=\(kind) declared=\(declared) actual=\(actual) hex=\(hex)"
+		lock.lock()
+		if signature == lastHapticRaw {
+			hapticRawRepeats += 1
+			lock.unlock()
+			return
+		}
+		let previous = lastHapticRaw
+		let repeats = hapticRawRepeats
+		lastHapticRaw = signature
+		hapticRawRepeats = 1
+		lock.unlock()
+		if !previous.isEmpty, repeats > 1 {
+			keyOnly("rumble 0x010b raw \(previous) repeats=\(repeats)")
+		}
+		keyOnly("rumble 0x010b raw \(signature) repeats=1")
+	}
+
+	/// Counts one inbound command. The summary is written on the next inbound message after 15 seconds.
+	public static func noteInboundCommand(_ label: String) {
+		let now = DispatchTime.now().uptimeNanoseconds
+		lock.lock()
+		if inboundWindowNs == 0 { inboundWindowNs = now }
+		let due = now &- inboundWindowNs >= inboundWindowLengthNs && !inboundCounts.isEmpty
+		let summary = due ? inboundSummaryLocked(now: now) : nil
+		inboundCounts[label, default: 0] += 1
+		lock.unlock()
+		if let summary { keyOnly(summary) }
+	}
+
+	/// Writes the last partial inbound-count window and any pending 0x010b repeat count.
+	public static func flushInboundDiagnostics() {
+		lock.lock()
+		let previous = lastHapticRaw
+		let repeats = hapticRawRepeats
+		lastHapticRaw = ""
+		hapticRawRepeats = 0
+		let summary = inboundCounts.isEmpty ? nil : inboundSummaryLocked(now: DispatchTime.now().uptimeNanoseconds)
+		lock.unlock()
+		if !previous.isEmpty, repeats > 1 {
+			keyOnly("rumble 0x010b raw \(previous) repeats=\(repeats)")
+		}
+		if let summary { keyOnly(summary) }
+	}
+
+	private static func inboundSummaryLocked(now: UInt64) -> String {
+		let elapsed = inboundWindowNs == 0 ? 0 : (now &- inboundWindowNs) / 1_000_000_000
+		let counts = inboundCounts.keys.sorted().map { "\($0)=\(inboundCounts[$0] ?? 0)" }.joined(separator: " ")
+		inboundCounts = [:]
+		inboundWindowNs = now
+		return "inbound command counts windowSec=\(elapsed) \(counts)"
 	}
 
 	/// Logs a HID output arrival, or counts it as suppressed. The suppressed count is written on the next arrival after one second.

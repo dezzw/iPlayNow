@@ -222,6 +222,7 @@ public final class NVSTStream: @unchecked Sendable {
 			return state.runner
 		}
 		input.deactivate(sendingNeutral: true)
+		NVSTDiagnosticLog.flushInboundDiagnostics()
 		stopAudioPump()
 		audio.reset()
 		if let runner { Task.detached { await runner.close() } }

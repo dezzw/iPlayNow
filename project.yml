@@ -43,6 +43,11 @@ targets:
         OTHER_CFLAGS:
           - $(inherited)
           - -Wno-incomplete-umbrella
+    preBuildScripts:
+      - name: Write built commit
+        shell: /bin/bash
+        script: "\"${SRCROOT}/scripts/write-built-commit.sh\""
+        basedOnDependencyAnalysis: false
     info:
       path: App/Info.plist
       properties:

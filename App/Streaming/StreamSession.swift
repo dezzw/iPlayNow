@@ -168,6 +168,7 @@ final class StreamSession {
 	/// Ends the stream and the GeForce NOW session. Safe to call more than once.
 	func stop() {
 		if stream != nil { NVSTDiagnosticLog.key("session end stopped") }
+		NVSTDiagnosticLog.flushInboundDiagnostics()
 		teardown()
 		cancelReconnect()
 		canReconnect = false
@@ -272,6 +273,7 @@ final class StreamSession {
 		guard id == streamID else { return }
 		log.notice("Stream ended: \(String(describing: end), privacy: .public)")
 		NVSTDiagnosticLog.key("session end \(String(describing: end))")
+		NVSTDiagnosticLog.flushInboundDiagnostics()
 		let wasPlaying = state == .streaming
 		teardown()
 		switch end {

@@ -515,6 +515,8 @@ public final class NvstNativeBundle: @unchecked Sendable {
             onInputProtocolNegotiated?(version)
         }
         let (commands, _) = NvstControlCommand.parse(message.payload)
+        // iPlayNow: count inbound commands. The summary is logging only.
+        for command in commands { NVSTDiagnosticLog.noteInboundCommand(Self.inboundCommandLabel(command)) }
         // iPlayNow: scan first so both rumble sources in this message log sameMessageAsOther=yes.
         // The first command is otherwise compared with the other source from an earlier message.
         inboundHasHaptic = commands.contains { NvstHapticEvent.parse($0) != nil }
@@ -532,6 +534,10 @@ public final class NvstNativeBundle: @unchecked Sendable {
         if let stats = NvstSeatStats.from(command) {
             onSeatStats?(stats)
             return
+        }
+        if command.code == .hapticEvent {
+            // iPlayNow: raw bytes before the haptic parser. Playback is unchanged.
+            Self.logHapticRaw(command.payload)
         }
         if let haptics = NvstHapticEvent.parse(command) {
             // iPlayNow: log arrival only. Playback stays in the existing haptic callback.
@@ -589,6 +595,27 @@ public final class NvstNativeBundle: @unchecked Sendable {
         }
         guard let cursor = NvstRemoteCursor.from(command) else { return }
         onRemoteCursor?(cursor)
+    }
+
+    /// iPlayNow: command code, plus the 0x0206 subtype when the payload has one.
+    private static func inboundCommandLabel(_ command: NvstControlCommand) -> String {
+        let code = String(format: "0x%04x", command.code.rawValue)
+        guard command.code == .remoteInput, command.payload.count >= 4 else { return code }
+        var reader = NvstByteReader(command.payload)
+        guard let subtype = try? reader.u32LE() else { return code }
+        return "\(code)/0x\(String(subtype, radix: 16))"
+    }
+
+    /// iPlayNow: kind, declared length, actual length and the full payload, before parsing.
+    private static func logHapticRaw(_ payload: Data) {
+        var kind = "none"
+        var declared = "none"
+        if payload.count >= 4 {
+            var reader = NvstByteReader(payload)
+            if let value = try? reader.u16LE() { kind = String(value) }
+            if let value = try? reader.u16LE() { declared = String(value) }
+        }
+        NVSTDiagnosticLog.noteHapticRaw(kind: kind, declared: declared, actual: payload.count, hex: NVSTDiagnosticLog.hexBytes(payload))
     }
 
     /// iPlayNow: a remote-input payload whose first word is the HID report event type.

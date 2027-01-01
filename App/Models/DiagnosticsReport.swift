@@ -102,12 +102,12 @@ struct DiagnosticsReport {
 		(#"\b\d{1,3}(\.\d{1,3}){3}\b"#, "<ip>"),
 		// Session, client and device ids
 		(#"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b"#, "<id>"),
-		// Keys, device hashes and other long hex. A match cannot start after a decimal point,
-		// so a printed scale such as 2.4600000381469727 stays readable.
-		(#"(?<![0-9A-Fa-f.])[0-9A-Fa-f]{12,}(?![0-9A-Fa-f])"#, "<hex>"),
-		// Other base64 blobs (a digit is required so long words survive). The run must be a
-		// standalone token, so a value glued to letters or digits is left alone.
-		(#"(?<![A-Za-z0-9+/.])(?=[A-Za-z0-9+/]*\d)[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])"#, "<base64>"),
+		// Base64 runs before hex, so a mixed token is removed whole. A letter and a digit are
+		// both required, which leaves a pure decimal fraction such as 2.4600000381469727 readable.
+		(#"(?=[A-Za-z0-9+/]*[A-Za-z])(?=[A-Za-z0-9+/]*\d)[A-Za-z0-9+/]{16,}={0,2}"#, "<base64>"),
+		// Keys, device hashes and other long hex. A pure decimal fraction stays readable, but a
+		// hex run after a dot is still removed when it contains a hex letter.
+		(#"(?:(?<![0-9A-Fa-f.])[0-9A-Fa-f]{12,}|(?<=\.)(?=[0-9A-Fa-f]*[A-Fa-f])[0-9A-Fa-f]{12,})(?![0-9A-Fa-f])"#, "<hex>"),
 	]
 
 	private func redact(_ text: String) -> String {

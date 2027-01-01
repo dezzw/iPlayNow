@@ -24,6 +24,7 @@ For launchers, logins and menus that want a pointer.
 - **With a controller:** tap the picture to click exactly there, and drag to drag.
 - **With virtual controls showing:** the top half of the screen works like a laptop trackpad. Drag to move the pointer, tap to click, and tap then drag to hold the button.
 - **Either way:** press and hold, or tap with two fingers, to right-click. Drag with two fingers to scroll.
+- **Half-folded like a laptop:** touching the picture does nothing. The controls are in the bottom half, and the sticks there are floating sticks. See [iPhone Duo](iphone-duo.md#half-folded-like-a-laptop).
 
 ## Typing
 

@@ -68,6 +68,10 @@ final class MetalRenderer {
 	private var drawableSize: CGSize = .zero
 	private var hdrOutput = false
 	private var displayMode: DisplayMode = .fit
+	/// Settings' picture mode. Half-fold writes `.fit` into `displayMode` and restores this after.
+	private var requestedDisplayMode: DisplayMode = .fit
+	/// Half-fold laptop mode. The render path still reads `displayMode`; this only chooses that value.
+	private var laptopForcesFit = false
 	private var upscaling: UpscalingMode = .sharp
 	private var paused = false
 	/// One real video frame retained for a native-pixel snapshot, without reading live drawables.
@@ -215,7 +219,8 @@ final class MetalRenderer {
 		let changed = lock.withLock { () -> Bool in
 			let changed = self.hdrOutput != hdr
 			self.hdrOutput = hdr
-			self.displayMode = displayMode
+			self.requestedDisplayMode = displayMode
+			self.displayMode = self.laptopForcesFit ? .fit : displayMode
 			self.upscaling = upscaling
 			self.frameGeneration = frameGeneration
 			self.frameInterval = 1.0 / Double(max(fps, 1))
@@ -233,7 +238,20 @@ final class MetalRenderer {
 	}
 
 	func setDisplayMode(_ mode: DisplayMode) {
-		lock.withLock { displayMode = mode }
+		lock.withLock {
+			requestedDisplayMode = mode
+			displayMode = laptopForcesFit ? .fit : mode
+		}
+	}
+
+	/// Fit the picture inside the half-fold top region without a stream renegotiation.
+	/// Called from layout, outside this lock. The render path is unchanged.
+	func setLaptopForcesFit(_ force: Bool) {
+		lock.withLock {
+			guard laptopForcesFit != force else { return }
+			laptopForcesFit = force
+			displayMode = force ? .fit : requestedDisplayMode
+		}
 	}
 
 	func setPaused(_ paused: Bool) {
@@ -899,6 +917,17 @@ final class StreamMetalView: UIView {
 	private let controls = VirtualControlsOverlay(frame: .zero)
 	private var controlsArea = CGRect.null
 	private var systemButtonY: CGFloat?
+	/// Picture region while half-folded on a horizontal crease. Nil is the normal full-window layout.
+	private var laptopPictureBounds: CGRect?
+	/// Virtual controls, hot corners and sticks live here while half-folded.
+	private var laptopControlsBounds: CGRect?
+	private var requestedControlsStyle = VirtualControlsStyle()
+	/// Y of the controls region, in this view, so SwiftUI chrome can follow the crease. Nil when off.
+	var onHalfFoldControlsMinY: ((CGFloat?) -> Void)?
+	private var deliveredHalfFold = false
+	private var deliveredControlsMinY: CGFloat?
+	private var lastLaptopLog: String?
+	private var hingeStatusObserver: NSObjectProtocol?
 	var videoAspectForLetterbox: CGFloat? {
 		didSet { if videoAspectForLetterbox != oldValue { setNeedsLayout() } }
 	}
@@ -906,6 +935,7 @@ final class StreamMetalView: UIView {
 	private var frameGenerationTouches: Set<ObjectIdentifier> = []
 	/// Touches on the picture work as a mouse: pointing straight at things with a controller,
 	/// and as a trackpad in the top half with virtual controls up.
+	/// Half-folded, the top region does not take touch-mouse input.
 	var onMouse: ((TouchMouse.Event) -> Void)? {
 		didSet { mouse.onEvent = onMouse }
 	}
@@ -935,8 +965,18 @@ final class StreamMetalView: UIView {
 		layer.addSublayer(metalLayer)
 		addSubview(controls)
 		renderer.attach(metalLayer)
+		hingeStatusObserver = NotificationCenter.default.addObserver(
+			forName: .deviceHingeStatusDidChange, object: nil, queue: .main
+		) { [weak self] _ in
+			self?.setNeedsLayout()
+		}
 	}
 
+	deinit {
+		if let hingeStatusObserver {
+			NotificationCenter.default.removeObserver(hingeStatusObserver)
+		}
+	}
 
 	@available(*, unavailable)
 	required init?(coder: NSCoder) { fatalError() }
@@ -982,11 +1022,14 @@ final class StreamMetalView: UIView {
 		// Native scale: render at the panel's real resolution, not the UIKit point scale
 		let scale = window?.screen.nativeScale ?? UIScreen.main.nativeScale
 		contentScaleFactor = scale
-		let content = layoutContentSize()
+		refreshLaptopMode()
+		// Half-fold draws only above the crease. Otherwise this is the existing full-window path,
+		// including the outer-screen orientation swap.
+		let content = laptopPictureBounds?.size ?? layoutContentSize()
 		CATransaction.begin()
 		CATransaction.setDisableActions(true)
 		// Match layer frame to drawable aspect when cover bounds are still portrait-sized.
-		metalLayer.frame = layerFrame(for: content)
+		metalLayer.frame = laptopPictureBounds ?? layerFrame(for: content)
 		metalLayer.contentsScale = scale
 		let size = CGSize(width: (content.width * scale).rounded(), height: (content.height * scale).rounded())
 		renderer.setDrawableSize(size)
@@ -1000,6 +1043,77 @@ final class StreamMetalView: UIView {
 			controls.frame = bounds
 			controls.setLayout(in: area, systemButtonY: buttonY)
 		}
+		reportHalfFoldControlsMinY()
+	}
+
+	/// Active horizontal division while the hinge is partially open. Anything else, including a
+	/// closed hinge (outer screen) or a vertical crease, leaves the stored regions nil.
+	private func refreshLaptopMode() {
+		guard #available(iOS 27.1, *) else { return }
+		let split = halfFoldSplit()
+		let wasOn = laptopPictureBounds != nil
+		laptopPictureBounds = split?.picture
+		laptopControlsBounds = split?.controls
+		if wasOn != (split != nil) {
+			renderer.setLaptopForcesFit(split != nil)
+			applyControlsStyle()
+		}
+	}
+
+	@available(iOS 27.1, *)
+	private func halfFoldSplit() -> (picture: CGRect, controls: CGRect)? {
+		// Observation is tied to calling this from layoutSubviews. One query, including inactive
+		// regions, so a crease appearing or going idle lays out again without a timer.
+		let regions = reservedRegions(kind: .division, options: .includeInactive)
+		let active = regions.filter(\.isActive)
+		// Outer screen never enters laptop mode, even if a division is still reported.
+		let hingeClosed = DeviceLayout.isHingeClosed
+		let partiallyOpen = !hingeClosed && DeviceLayout.isHingePartiallyOpen
+		let division = active.count == 1 ? active[0] : nil
+		let horizontal = division.map { $0.frame.width > $0.frame.height } ?? false
+		var split: (picture: CGRect, controls: CGRect)?
+		if partiallyOpen, horizontal, let division {
+			let topHeight = division.frame.minY - bounds.minY
+			let bottomHeight = bounds.maxY - division.frame.maxY
+			if bounds.width > 0, topHeight > 0, bottomHeight > 0 {
+				split = (
+					CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: topHeight),
+					CGRect(x: bounds.minX, y: division.frame.maxY, width: bounds.width, height: bottomHeight)
+				)
+			}
+		}
+		logHalfFold(regions: regions, on: split != nil)
+		return split
+	}
+
+	@available(iOS 27.1, *)
+	private func logHalfFold(regions: [UIView.ReservedRegion], on: Bool) {
+		let ordered = regions.sorted { lhs, rhs in
+			if lhs.frame.minY != rhs.frame.minY { return lhs.frame.minY < rhs.frame.minY }
+			return lhs.frame.minX < rhs.frame.minX
+		}
+		let divisions = ordered.isEmpty ? "none" : ordered.map { region in
+			let frame = region.frame
+			let origin = String(format: "%.1f,%.1f", Double(frame.minX), Double(frame.minY))
+			let size = String(format: "%.1fx%.1f", Double(frame.width), Double(frame.height))
+			return "id \(String(describing: region.id)) frame \(origin) \(size) active \(region.isActive)"
+		}.joined(separator: "; ")
+		let hinge = DeviceLayout.windowLogHingeState()
+		let line = "\(on)|\(hinge)|\(divisions)"
+		guard line != lastLaptopLog else { return }
+		lastLaptopLog = line
+		log.notice(
+			"Half-fold laptop mode \(on ? "on" : "off", privacy: .public), hinge \(hinge, privacy: .public), divisions \(divisions, privacy: .public)"
+		)
+	}
+
+	func reportHalfFoldControlsMinY() {
+		guard onHalfFoldControlsMinY != nil else { return }
+		let y = laptopControlsBounds?.minY
+		guard !deliveredHalfFold || y != deliveredControlsMinY else { return }
+		deliveredHalfFold = true
+		deliveredControlsMinY = y
+		onHalfFoldControlsMinY?(y)
 	}
 
 	private func layoutContentSize() -> CGSize {
@@ -1024,15 +1138,21 @@ final class StreamMetalView: UIView {
 	}
 
 	/// Horizontal insets from `DeviceLayout.streamHorizontalSafeInsets`; vertical uses real top/bottom.
+	/// Half-folded, the area is clipped to the region below the crease.
 	private func controlLayoutArea() -> CGRect {
 		let insets = safeAreaInsets
 		let sides = DeviceLayout.streamHorizontalSafeInsets(left: insets.left, right: insets.right)
-		return bounds.inset(by: UIEdgeInsets(top: insets.top, left: sides.left, bottom: insets.bottom, right: sides.right))
+		let area = bounds.inset(by: UIEdgeInsets(top: insets.top, left: sides.left, bottom: insets.bottom, right: sides.right))
+		guard let controls = laptopControlsBounds else { return area }
+		let split = area.intersection(controls)
+		if split.isNull || split.isEmpty { return controls }
+		return split
 	}
 
 	private func bottomSystemButtonY(in safeArea: CGRect) -> CGFloat {
 		let halfHeight = VirtualControlsOverlay.systemButtonHeight / 2
-		if let aspect = videoAspectForLetterbox, aspect > 0 {
+		// Half-fold keeps View/Menu in the bottom deck, not in the full-screen letterbox.
+		if laptopControlsBounds == nil, let aspect = videoAspectForLetterbox, aspect > 0 {
 			// Match pictureRect so View/Menu sit in the letterbox under the picture.
 			let layout = layoutContentSize()
 			var height = layout.width / aspect
@@ -1059,6 +1179,15 @@ final class StreamMetalView: UIView {
 
 	/// Size, opacity and stick behaviour. A change lets go of anything held, since the layout moves.
 	func setControlsStyle(_ style: VirtualControlsStyle) {
+		requestedControlsStyle = style
+		applyControlsStyle()
+	}
+
+	/// Half-fold forces floating sticks in the bottom half. The saved Fixed sticks setting comes back
+	/// when the phone opens flat or closes.
+	private func applyControlsStyle() {
+		var style = requestedControlsStyle
+		if laptopControlsBounds != nil { style.fixedSticks = false }
 		guard controls.style != style else { return }
 		resetTouches()
 		controls.style = style
@@ -1072,7 +1201,7 @@ final class StreamMetalView: UIView {
 		self.touchMouse = touchMouse
 		controls.isHidden = hideControls
 		// With a controller the whole picture points one-to-one; virtual controls leave the
-		// top half, which works better as a trackpad
+		// top half, which works better as a trackpad. Half-fold ignores touches on that picture.
 		mouse.mode = hideControls ? .direct : .trackpad
 	}
 
@@ -1083,8 +1212,12 @@ final class StreamMetalView: UIView {
 		onReset?()
 	}
 
-	/// Where the renderer draws the picture: centred, fitted or filling
+	/// Where the renderer draws the picture: centred, fitted or filling.
+	/// Half-folded, this is the fitted picture inside the top region, matching the shrunken drawable.
 	private var pictureRect: CGRect {
+		if let top = laptopPictureBounds {
+			return aspectRect(in: top, fills: false)
+		}
 		let layout = layoutContentSize()
 		let aspect = videoAspect > 0 ? videoAspect : 16.0 / 9.0
 		var width = layout.width, height = layout.width / aspect
@@ -1095,20 +1228,33 @@ final class StreamMetalView: UIView {
 		return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
 	}
 
+	private func aspectRect(in container: CGRect, fills: Bool) -> CGRect {
+		let aspect = videoAspect > 0 ? videoAspect : 16.0 / 9.0
+		var width = container.width, height = container.width / aspect
+		if fills ? height < container.height : height > container.height {
+			height = container.height
+			width = height * aspect
+		}
+		return CGRect(x: container.midX - width / 2, y: container.midY - height / 2, width: width, height: height)
+	}
+
 	// MARK: Touches
 
 	private var shortcutSize: CGSize {
 		controls.isHidden ? Self.cornerSize : CGSize(width: 84, height: 52)
 	}
 
+	/// Top of the screen, or the top of the bottom deck while half-folded.
+	private var shortcutOriginY: CGFloat { laptopControlsBounds?.minY ?? bounds.minY }
+
 	private var cornerRect: CGRect {
 		let size = shortcutSize
-		return CGRect(x: bounds.maxX - size.width, y: bounds.minY, width: size.width, height: size.height)
+		return CGRect(x: bounds.maxX - size.width, y: shortcutOriginY, width: size.width, height: size.height)
 	}
 
 	private var leftCornerRect: CGRect {
 		let size = shortcutSize
-		return CGRect(x: bounds.minX, y: bounds.minY, width: size.width, height: size.height)
+		return CGRect(x: bounds.minX, y: shortcutOriginY, width: size.width, height: size.height)
 	}
 
 	private var frameGenerationCornerRect: CGRect {
@@ -1133,8 +1279,9 @@ final class StreamMetalView: UIView {
 			let inFrameGenerationCorner = frameGenerationCornerRect.contains(p)
 			if !controls.isHidden {
 				// Fixed controls win over shortcuts, and sticks only start in free space:
-				// the lower half when the top half is the mouse.
-				let allowsStick = !inFrameGenerationCorner && (!touchMouse || p.y >= bounds.midY)
+				// the lower half when the top half is the mouse. Half-folded, that free space
+				// is the deck below the crease, and the sticks are floating.
+				let allowsStick = !inFrameGenerationCorner && allowsFloatingStick(at: p)
 				let result = controls.begin(key, at: p, allowsStick: allowsStick)
 				if let state = result.state { onVirtualPad?(state) }
 				if result.handled { continue }
@@ -1143,7 +1290,8 @@ final class StreamMetalView: UIView {
 				frameGenerationTouches.insert(key)
 				continue
 			}
-			if touchMouse {
+			// Half-fold: the picture (and the crease band above the deck) does not take touch-mouse.
+			if touchMouse, !blocksTouchMouse(at: p) {
 				_ = mouse.begin(key, at: p)
 			}
 		}
@@ -1165,6 +1313,21 @@ final class StreamMetalView: UIView {
 
 	override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
 		finishTouches(touches, allowsTap: false)
+	}
+
+	/// Where a floating stick may start. Half-folded, only below the crease; otherwise the lower half
+	/// while touch-mouse owns the top, or anywhere when touch-mouse is off.
+	private func allowsFloatingStick(at point: CGPoint) -> Bool {
+		if let bottom = laptopControlsBounds { return bottom.contains(point) }
+		return !touchMouse || point.y >= bounds.midY
+	}
+
+	/// Half-fold turns touch-mouse off on the picture and on the reserved crease above the deck.
+	private func blocksTouchMouse(at point: CGPoint) -> Bool {
+		guard laptopPictureBounds != nil else { return false }
+		if laptopPictureBounds?.contains(point) == true { return true }
+		if let deck = laptopControlsBounds, point.y < deck.minY { return true }
+		return false
 	}
 
 	private func finishTouches(_ touches: Set<UITouch>, allowsTap: Bool) {

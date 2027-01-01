@@ -19,7 +19,7 @@ GeForce NOW fixes these when it sets up the rig, so change them before you start
 
 Settings › Display. These can also be changed mid-game from the stream menu.
 
-- **Picture:** Fit shows the whole picture, with black bars where the screen is a different shape to 16:9. Zoom fills the screen and crops the edges.
+- **Picture:** Fit shows the whole picture, with black bars where the screen is a different shape to 16:9. Zoom fills the screen and crops the edges. Half-folded like a laptop, the top half always shows the whole picture, and Zoom applies again when you open the phone flat. See [iPhone Duo](iphone-duo.md#half-folded-like-a-laptop).
 - **Upscaling:** Sharp, MetalFX Spatial (enlarges the picture to the screen's resolution) or MetalFX 4K (enlarges it to 3840×2160 and then scales it down to the screen).
 - **120 Hz screen:** on ProMotion iPhones, gets each frame on screen sooner, for a little more battery.
 - **Stats:** Off, Simple or Advanced. Stats sit in the black bar above the picture.

@@ -12,6 +12,8 @@ The corners of the stream have hidden buttons, so nothing covers the game until 
 
 With a controller, hold **View + Menu** for a second to open the stream menu.
 
+Half-folded like a laptop, these corners sit at the top of the bottom half, with the on-screen controls. See [iPhone Duo](iphone-duo.md#half-folded-like-a-laptop).
+
 ## The stream menu
 
 The game keeps running behind the menu. From it you can:

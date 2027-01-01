@@ -9,6 +9,9 @@ extension Notification.Name {
 	static let sceneInterfaceOrientationDidChange = Notification.Name("iplaynow.sceneInterfaceOrientationDidChange")
 	/// Posted when hinge fold state or window geometry relevant to streaming changes.
 	static let deviceFoldStateDidChange = Notification.Name("iplaynow.deviceFoldStateDidChange")
+	/// Posted when `DeviceLayout.isHingePartiallyOpen` changes. Half-fold layout listens.
+	/// This does not request landscape.
+	static let deviceHingeStatusDidChange = Notification.Name("iplaynow.deviceHingeStatusDidChange")
 	/// Posted when an automatic landscape request fails (or its UI state must refresh).
 	static let streamLandscapeRequestDidChange = Notification.Name("iplaynow.streamLandscapeRequestDidChange")
 	/// Stream UI requested dismissal (UIKit modal presenter).
@@ -104,6 +107,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		) { _ in
 			Self.deviceOrientationChanged()
 		}
+		NotificationCenter.default.addObserver(
+			forName: .deviceHingeStatusDidChange, object: nil, queue: .main
+		) { _ in
+			Self.updateLock()
+		}
 		return true
 	}
 
@@ -125,7 +133,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 		let innerScreen = DeviceLayout.isInnerScreen(in: scene)
 		let target = landscapeTarget(for: UIDevice.current.orientation, innerScreen: innerScreen)
 		// Unlock only while the body is rotating toward the other landscape; otherwise keep locked.
-		let lock = streaming && current.isLandscape && (target == nil || target == current)
+		// A half-open inner hinge may be held in portrait, where the crease runs across the screen.
+		let halfFoldPortrait = innerScreen && DeviceLayout.isHingePartiallyOpen
+		let lock = streaming && current.isLandscape && (target == nil || target == current) && !halfFoldPortrait
 
 		let changed = lock != lockOrientation
 		lockOrientation = lock

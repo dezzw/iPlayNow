@@ -75,8 +75,14 @@ struct DiagnosticsReport {
 		let app = AppLogBuffer.shared.snapshot().map { line in
 			(line.date, "\(stamp(line.date)) [\(line.category)] \(line.level.rawValue) \(line.text)")
 		}
-		let nvst = NVSTDiagnosticLog.snapshot().map { line in
-			(line.date, "\(stamp(line.date)) [rumble-diag] notice \(line.text)")
+		// key() stores the same line in both buffers. The key section already prints those lines.
+		var keyLines = NVSTDiagnosticLog.keySnapshot()
+		let nvst = NVSTDiagnosticLog.snapshot().compactMap { line -> (Date, String)? in
+			if let index = keyLines.firstIndex(where: { $0.date == line.date && $0.text == line.text }) {
+				keyLines.remove(at: index)
+				return nil
+			}
+			return (line.date, "\(stamp(line.date)) [rumble-diag] notice \(line.text)")
 		}
 		return (app + nvst).sorted { $0.0 < $1.0 }.map(\.1)
 	}

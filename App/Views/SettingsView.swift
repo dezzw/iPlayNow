@@ -831,7 +831,7 @@ struct HelpSection: View {
 		} header: {
 			Text("Help")
 		} footer: {
-			Text("The report has your phone model, screen details, settings and the app's logs since it was opened. IP addresses, IDs, sign-in tokens and your account's name and email are removed. Share it before closing the app, so the logs still cover the problem.")
+			Text("The report has your phone model, screen details, settings, key diagnostics and the app's logs since it was opened. IP addresses, IDs, sign-in tokens and your account's name and email are removed. Share it before closing the app, so the logs still cover the problem.")
 		}
 		.task(id: isPreparing) {
 			guard isPreparing else { return }

@@ -856,9 +856,9 @@ final class NVSTInputGate: @unchecked Sendable {
 
 	/// No pad: detach a HID device if one was attached, and send no descriptor.
 	private func transmitNoPad() {
-		if lastRequestedRoute != .none {
+		if lastRequestedRoute != NVSTInputRoute.none {
 			NVSTDiagnosticLog.key("input route requested=none resolved=none sentAs=none")
-			lastRequestedRoute = .none
+			lastRequestedRoute = NVSTInputRoute.none
 		}
 		if attachedHid != nil {
 			NVSTDiagnosticLog.key("hid registration \(attachedHid.map(String.init(describing:)) ?? "none") -> none")

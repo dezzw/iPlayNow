@@ -20,7 +20,7 @@ targets:
     sources:
       - App
       # Written by scripts/write-built-commit.sh. Gitignored, so a build does not dirty the tree.
-      - path: DerivedSources
+      - path: DerivedSources/BuiltCommit.swift
         optional: true
     dependencies:
       - target: NVSTKit

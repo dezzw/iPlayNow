@@ -486,16 +486,11 @@ final class StreamSession {
 		guard let stream else { return }
 		guard !inputHeld else {
 			let route = inputRoute()
-			if lastLoggedInputRoute != route {
-				let routeLog = "input route requested \(String(describing: route)) kind=\(String(describing: self.controllerKind)) layout=\(self.settings.virtualLayout.rawValue) virtualVisible=\(self.virtualControlsVisible) physical=\(self.controllerKind == .dualSense ? "dualSense" : (self.controllerKind == .dualShock4 ? "dualShock4" : "none")) sentAs=\(stream.sentAsRoute())"
-				log.notice("\(routeLog, privacy: .public)")
-				NVSTDiagnosticLog.rememberKey(routeLog)
-				lastLoggedInputRoute = route
-			}
 			logControllerSupport(route: route, virtualActive: false, virtualMergedIntoPhysicalSample: false)
 			logMergedInput(NVSTGamepad(), route: route, held: true)
 			NVSTDiagnosticLog.noteInputMerge()
 			stream.send(NVSTGamepad(), route: route)
+			logInputRouteIfChanged(route, stream: stream)
 			return
 		}
 		var pad = physicalPad
@@ -510,12 +505,6 @@ final class StreamSession {
 			pad.rightY = Int16(clamping: Int(pad.rightY) + Int((gyroStickPosition.y * 32767).rounded()))
 		}
 		let route = inputRoute()
-		if lastLoggedInputRoute != route {
-			let routeLog = "input route requested \(String(describing: route)) kind=\(String(describing: self.controllerKind)) layout=\(self.settings.virtualLayout.rawValue) virtualVisible=\(self.virtualControlsVisible) physical=\(self.controllerKind == .dualSense ? "dualSense" : (self.controllerKind == .dualShock4 ? "dualShock4" : "none")) sentAs=\(stream.sentAsRoute())"
-			log.notice("\(routeLog, privacy: .public)")
-			NVSTDiagnosticLog.rememberKey(routeLog)
-			lastLoggedInputRoute = route
-		}
 		let virtualActive = virtualPad.buttons != 0 || virtualPad.leftTrigger != 0 || virtualPad.rightTrigger != 0
 			|| virtualPad.leftStick != nil || virtualPad.rightStick != nil
 		let virtualMergedIntoPhysicalSample = controllerKind != .none && virtualActive
@@ -523,6 +512,16 @@ final class StreamSession {
 		logMergedInput(pad, route: route, held: false)
 		NVSTDiagnosticLog.noteInputMerge()
 		stream.send(pad, route: route)
+		logInputRouteIfChanged(route, stream: stream)
+	}
+
+	/// Logs after `send`, so `sentAs` is the route submitted for this sample rather than the previous one.
+	private func logInputRouteIfChanged(_ route: NVSTInputRoute, stream: NVSTStream) {
+		guard lastLoggedInputRoute != route else { return }
+		let routeLog = "input route requested \(String(describing: route)) kind=\(String(describing: self.controllerKind)) layout=\(self.settings.virtualLayout.rawValue) virtualVisible=\(self.virtualControlsVisible) physical=\(self.controllerKind == .dualSense ? "dualSense" : (self.controllerKind == .dualShock4 ? "dualShock4" : "none")) sentAs=\(stream.sentAsRoute())"
+		log.notice("\(routeLog, privacy: .public)")
+		NVSTDiagnosticLog.rememberKey(routeLog)
+		lastLoggedInputRoute = route
 	}
 
 	/// Records the merged pad handed to the stream. Logging only: `sendPad` still sends the same sample.

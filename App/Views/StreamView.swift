@@ -360,7 +360,12 @@ struct StreamView: View {
 	/// Clears a mid-session override and applies the saved Virtual controls choice to the current session.
 	private func useSavedVirtualControlsSetting() {
 		sessionControlsMode = nil
-		session?.setVirtualControlsChosen(settingsStore.settings.virtualControls != .never)
+		session?.setVirtualControlsChosen(Self.virtualControlsChosen(for: settingsStore.settings.virtualControls))
+	}
+
+	/// Auto and Always show count as choosing virtual controls. Never does not.
+	private static func virtualControlsChosen(for mode: VirtualControlsMode) -> Bool {
+		mode != .never
 	}
 
 	/// Play again and Try again start a new session, so the no-controller prompt can run again.
@@ -381,8 +386,8 @@ struct StreamView: View {
 		session.input.onMenuCombo = { showMenu = true }
 		self.session = session
 		session.virtualControlsVisible = showsVirtualControls
-		// Always show counts as choosing virtual. A session that started with a physical controller and no prompt did not choose virtual.
-		session.virtualControlsChosen = settings.virtualControls == .always || sessionControlsMode == .auto
+		// Prompt shown: the user's choice. Prompt skipped: the saved setting, Auto or Always show.
+		session.virtualControlsChosen = Self.virtualControlsChosen(for: sessionControlsMode ?? settings.virtualControls)
 		session.start()
 	}
 

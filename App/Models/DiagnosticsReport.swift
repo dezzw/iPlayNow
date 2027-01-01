@@ -47,10 +47,10 @@ struct DiagnosticsReport {
 		Built commit: pending
 		iOS: \(UIDevice.current.systemVersion)
 		Model: \(DeviceLayout.modelIdentifier)
-		Scene screen: \(size(sceneScreen?.bounds.size))pt, \(size(sceneScreen?.nativeBounds.size))px, scale \(sceneScreen?.scale ?? 0), native scale \(sceneScreen?.nativeScale ?? 0), max \(sceneScreen?.maximumFramesPerSecond ?? 0) Hz, EDR headroom \(sceneScreen?.potentialEDRHeadroom ?? 0)
+		Scene screen: \(size(sceneScreen?.bounds.size))pt, \(size(sceneScreen?.nativeBounds.size))px, scale \(Self.shortScale(sceneScreen?.scale)), native scale \(Self.shortScale(sceneScreen?.nativeScale)), max \(sceneScreen?.maximumFramesPerSecond ?? 0) Hz, EDR headroom \(Self.shortScale(sceneScreen?.potentialEDRHeadroom))
 		\(geometrySummary)
 		Window: \(size(window))pt
-		Trait size classes: horizontal \(sizeClass(horizontalClass)), vertical \(sizeClass(verticalClass)), display scale \(DeviceLayout.displayScale(in: scene))
+		Trait size classes: horizontal \(sizeClass(horizontalClass)), vertical \(sizeClass(verticalClass)), display scale \(Self.shortScale(DeviceLayout.displayScale(in: scene)))
 		\(hingeLine)Foldable: \(DeviceLayout.isFoldable), inner screen: \(DeviceLayout.isInnerScreen(in: scene))
 		Controllers: \(controllers.isEmpty ? "none" : controllers.joined(separator: ", "))
 		GeForce NOW: \(membership ?? "not signed in")\(provider.map { " via \($0)" } ?? "")
@@ -93,10 +93,12 @@ struct DiagnosticsReport {
 		(#"\b\d{1,3}(\.\d{1,3}){3}\b"#, "<ip>"),
 		// Session, client and device ids
 		(#"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b"#, "<id>"),
-		// Keys, device hashes and other long hex
-		(#"\b[0-9A-Fa-f]{12,}\b"#, "<hex>"),
-		// Other base64 blobs (a digit is required so long words survive)
-		(#"(?=[A-Za-z+/]*\d)[A-Za-z0-9+/]{16,}={0,2}"#, "<base64>"),
+		// Keys, device hashes and other long hex. A match cannot start after a decimal point,
+		// so a printed scale such as 2.4600000381469727 stays readable.
+		(#"(?<![0-9A-Fa-f.])[0-9A-Fa-f]{12,}(?![0-9A-Fa-f])"#, "<hex>"),
+		// Other base64 blobs (a digit is required so long words survive). The run must be a
+		// standalone token, so a value glued to letters or digits is left alone.
+		(#"(?<![A-Za-z0-9+/.])(?=[A-Za-z0-9+/]*\d)[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])"#, "<base64>"),
 	]
 
 	private func redact(_ text: String) -> String {
@@ -116,6 +118,12 @@ struct DiagnosticsReport {
 	private static func size(_ size: CGSize?) -> String {
 		guard let size else { return "?" }
 		return "\(Int(size.width))x\(Int(size.height))"
+	}
+
+	/// Two decimal places, so a scale is not a long digit run the redactor could treat as hex.
+	private static func shortScale(_ value: CGFloat?) -> String {
+		guard let value else { return "0" }
+		return String(format: "%.2f", Double(value))
 	}
 
 	private static func orientation(_ orientation: UIInterfaceOrientation?) -> String {

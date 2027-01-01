@@ -672,7 +672,10 @@ public final class NvstNativeBundle: @unchecked Sendable {
             sameMessage = "unknown"
             delta = "none"
         }
-        NVSTDiagnosticLog.notice("rumble arrival kind=\(kind) t=\(inboundArrivalNs)ns message=\(inboundMessageId) stream=\(inboundStream) sameMessageAsOther=\(sameMessage) deltaFromOther=\(delta) \(detail)")
+        // iPlayNow: split the arrival stamp so Share diagnostics does not treat t=<nanoseconds>ns as base64.
+        let arrivalSec = inboundArrivalNs / 1_000_000_000
+        let arrivalNano = inboundArrivalNs % 1_000_000_000
+        NVSTDiagnosticLog.notice("rumble arrival kind=\(kind) tSec=\(arrivalSec) tNano=\(String(format: "%09llu", arrivalNano)) message=\(inboundMessageId) stream=\(inboundStream) sameMessageAsOther=\(sameMessage) deltaFromOther=\(delta) \(detail)")
     }
 
     private func handleChannelOpened(_ stream: UInt16) {

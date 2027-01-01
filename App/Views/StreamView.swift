@@ -314,6 +314,10 @@ struct StreamView: View {
 						VStack { controllerChoices }
 					}
 					.padding(.top, 8)
+					Text(startChoiceLayoutNote)
+						.multilineTextAlignment(.center)
+						.foregroundStyle(.secondary)
+						.frame(maxWidth: 420)
 				}
 				.padding(24)
 			}
@@ -325,6 +329,16 @@ struct StreamView: View {
 		Button("Use virtual controls") { continueWithoutPhysicalController(.auto) }.buttonStyle(.borderedProminent)
 		Button("Start without controls") { continueWithoutPhysicalController(.never) }.buttonStyle(.bordered)
 		Button("Cancel", role: .cancel) { endStream() }.buttonStyle(.bordered)
+	}
+
+	/// This screen is shown before the session starts, so the seat capability is not known yet.
+	private var startChoiceLayoutNote: String {
+		switch settings.virtualLayout {
+		case .playStation:
+			"PlayStation layout (sent as a PlayStation controller when the server allows it, otherwise as Xbox)"
+		case .xbox:
+			"Xbox layout (sent as Xbox)"
+		}
 	}
 
 	private func continueWithoutPhysicalController(_ mode: VirtualControlsMode) {

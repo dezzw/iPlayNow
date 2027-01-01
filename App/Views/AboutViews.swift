@@ -11,8 +11,8 @@ enum AppInfo {
 		return "\(short) (\(build))"
 	}
 
-	static let repository = URL(string: "https://github.com/reefbarman/iPlayNow")!
-	static let newIssue = URL(string: "https://github.com/reefbarman/iPlayNow/issues/new")!
+	static let repository = URL(string: "https://github.com/dezzw/iPlayNow")!
+	static let newIssue = URL(string: "https://github.com/dezzw/iPlayNow/issues/new")!
 	/// docs/privacy.md on the GitHub Pages site
 	static let privacyPolicy = URL(string: "https://reefbarman.github.io/iPlayNow/privacy.html")!
 

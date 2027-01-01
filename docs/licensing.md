@@ -1,6 +1,6 @@
 # Licences and source code
 
-iPlayNow is free and open source under the [GNU Affero General Public License v3.0](https://github.com/reefbarman/iPlayNow/blob/main/LICENSE) (AGPL-3.0-only).
+iPlayNow is free and open source under the [GNU Affero General Public License v3.0](https://github.com/dezzw/iPlayNow/blob/main/LICENSE) (AGPL-3.0-only).
 
 ## What that means for you
 
@@ -16,7 +16,7 @@ iPlayNow is free and open source under the [GNU Affero General Public License v3
 
 ## Getting the source for a version
 
-Every release is tagged in the [GitHub repository](https://github.com/reefbarman/iPlayNow), and **Source code** in Settings › About links to the tag your build came from. The [README](https://github.com/reefbarman/iPlayNow#build-from-source) explains how to build it.
+Every release is tagged in the [GitHub repository](https://github.com/dezzw/iPlayNow), and **Source code** in Settings › About links to the tag your build came from. The [README](https://github.com/dezzw/iPlayNow#build-from-source) explains how to build it.
 
 ## Bundled components
 

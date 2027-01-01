@@ -152,13 +152,19 @@ struct StreamView: View {
 			revealFGButton()
 			askAboutHomeButtonOnce()
 		}
-		.onChange(of: settingsStore.settings.virtualControls) { _, _ in sessionControlsMode = nil }
+		.onChange(of: settingsStore.settings.virtualControls) { _, _ in
+			useSavedVirtualControlsSetting()
+		}
 		.onChange(of: phone.isHot) { _, hot in
 			if hot, settings.fps > 30 { flashHeatWarning() }
 		}
 		.onChange(of: settings) { _, new in
 			session?.apply(new)
 			update()
+		}
+		.onChange(of: showsVirtualControls) { _, visible in
+			session?.virtualControlsVisible = visible
+			session?.refreshInputRoute()
 		}
 		.onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { notification in
 			guard matchesStreamScene(notification) else { return }
@@ -308,6 +314,10 @@ struct StreamView: View {
 						VStack { controllerChoices }
 					}
 					.padding(.top, 8)
+					Text(startChoiceLayoutNote)
+						.multilineTextAlignment(.center)
+						.foregroundStyle(.secondary)
+						.frame(maxWidth: 420)
 				}
 				.padding(24)
 			}
@@ -319,6 +329,16 @@ struct StreamView: View {
 		Button("Use virtual controls") { continueWithoutPhysicalController(.auto) }.buttonStyle(.borderedProminent)
 		Button("Start without controls") { continueWithoutPhysicalController(.never) }.buttonStyle(.bordered)
 		Button("Cancel", role: .cancel) { endStream() }.buttonStyle(.bordered)
+	}
+
+	/// This screen is shown before the session starts, so the seat capability is not known yet.
+	private var startChoiceLayoutNote: String {
+		switch settings.virtualLayout {
+		case .playStation:
+			"PlayStation layout (sent as a PlayStation controller when the server allows it, otherwise as Xbox)"
+		case .xbox:
+			"Xbox layout (sent as Xbox)"
+		}
 	}
 
 	private func continueWithoutPhysicalController(_ mode: VirtualControlsMode) {
@@ -351,6 +371,25 @@ struct StreamView: View {
 		DeviceLayout.interfaceOrientation(in: AppDelegate.orientationWindowScene())
 	}
 
+	/// Clears a mid-session override and applies the saved Virtual controls choice to the current session.
+	private func useSavedVirtualControlsSetting() {
+		sessionControlsMode = nil
+		session?.setVirtualControlsChosen(Self.virtualControlsChosen(for: settingsStore.settings.virtualControls))
+	}
+
+	/// Auto and Always show count as choosing virtual controls. Never does not.
+	private static func virtualControlsChosen(for mode: VirtualControlsMode) -> Bool {
+		mode != .never
+	}
+
+	/// Play again and Try again start a new session, so the no-controller prompt can run again.
+	private func restartSessionChoice() {
+		session?.stop()
+		session = nil
+		sessionControlsMode = nil
+		update()
+	}
+
 	private func startSession() {
 		bitrateKey = LocalNetwork.currentKey()
 		if let learnedBitrate { log.notice("Auto bitrate: using \(learnedBitrate) Mbps learned for this network") }
@@ -360,6 +399,9 @@ struct StreamView: View {
 		}
 		session.input.onMenuCombo = { showMenu = true }
 		self.session = session
+		session.virtualControlsVisible = showsVirtualControls
+		// Prompt shown: the user's choice. Prompt skipped: the saved setting, Auto or Always show.
+		session.virtualControlsChosen = Self.virtualControlsChosen(for: sessionControlsMode ?? settings.virtualControls)
 		session.start()
 	}
 
@@ -749,7 +791,7 @@ struct StreamView: View {
 					if session.canReconnect {
 						Button("Reconnect") { session.reconnect() }.buttonStyle(.borderedProminent)
 					} else {
-						Button("Play again") { session.playAgain() }.buttonStyle(.borderedProminent)
+						Button("Play again") { restartSessionChoice() }.buttonStyle(.borderedProminent)
 					}
 				}
 			}
@@ -798,7 +840,7 @@ struct StreamView: View {
 				Text(message).multilineTextAlignment(.center).frame(maxWidth: 420)
 				HStack {
 					Button("Close") { endStream() }.buttonStyle(.bordered)
-					Button("Try again") { session.playAgain() }.buttonStyle(.borderedProminent)
+					Button("Try again") { restartSessionChoice() }.buttonStyle(.borderedProminent)
 				}
 			}
 		}
@@ -991,7 +1033,7 @@ struct StreamView: View {
 
 	private var sessionControlsRows: [GamepadRow] {
 		guard sessionControlsOverride != nil else { return [] }
-		return [GamepadRow(id: "sessionControls", confirmLabel: "Reset", activate: { sessionControlsMode = nil })]
+		return [GamepadRow(id: "sessionControls", confirmLabel: "Reset", activate: { useSavedVirtualControlsSetting() })]
 	}
 
 	private var micMenuRows: [GamepadRow] {
@@ -1068,7 +1110,7 @@ struct StreamView: View {
 				if let sessionControlsOverride {
 					Section {
 						LabeledContent("Virtual controls this session", value: sessionControlsOverride.label)
-						Button("Use saved virtual controls setting") { sessionControlsMode = nil }
+						Button("Use saved virtual controls setting") { useSavedVirtualControlsSetting() }
 							.gamepadRow("sessionControls")
 					}
 				}

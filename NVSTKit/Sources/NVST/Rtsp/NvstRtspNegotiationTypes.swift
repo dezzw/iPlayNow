@@ -100,6 +100,8 @@ public struct NvstRtspSession: Sendable {
     public let remoteIceUsernameFragment: String?
     public let remoteDTLSFingerprint: String?
     public let hmacSeedPresent: Bool
+    /// iPlayNow: `ri.hidDeviceMask` from DESCRIBE, or nil when the seat omitted it.
+    public let hidCapability: NvstHidPassthrough.SeatCapability?
     public let steps: [String]
     public let release: @Sendable (String) async -> Void
     /// Latest keepalive ping/pong round trip on the control connection, in milliseconds, or -1

@@ -20,6 +20,8 @@ STAGE="$ROOT/build/ipa"
 OUT="$ROOT/build/iPlayNow.ipa"
 
 [ -d Frameworks/OpenSSL.xcframework ] && [ -d Frameworks/usrsctp.xcframework ] || scripts/prepare-frameworks.sh
+# The generated project compiles DerivedSources/BuiltCommit.swift, which is not in git.
+scripts/write-built-commit.sh
 xcodegen generate
 
 xcodebuild -project iPlayNow.xcodeproj -scheme iPlayNow -configuration Release \

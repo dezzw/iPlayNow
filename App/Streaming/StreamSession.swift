@@ -86,6 +86,20 @@ final class StreamSession {
 	@ObservationIgnored private(set) var streamSettings: StreamSettings
 	@ObservationIgnored private var physicalPad = NVSTGamepad()
 	@ObservationIgnored private var virtualPad = VirtualPadState()
+	@ObservationIgnored private var controllerKind: PhysicalControllerKind = .none
+	/// Whether the on-screen controls are visible. Logged with the route; it does not choose the route.
+	@ObservationIgnored var virtualControlsVisible = false
+	/// True when this session uses virtual controls: the start prompt chose them, or Show is Always.
+	@ObservationIgnored var virtualControlsChosen = false
+	/// A physical controller has been connected during this session. After it disconnects, no pad is registered.
+	@ObservationIgnored private var physicalControllerSeen = false
+	@ObservationIgnored private var lastLoggedInputRoute: NVSTInputRoute?
+	@ObservationIgnored private var lastLoggedControllerSupport: String?
+	@ObservationIgnored private var lastLoggedVirtualMerge: String?
+	@ObservationIgnored private var lastLoggedVirtualInput: String?
+	@ObservationIgnored private var lastLoggedMergedInput: String?
+	@ObservationIgnored private var mergedInputGate = NVSTInputLogGate()
+	@ObservationIgnored private var virtualInputGate = NVSTInputLogGate()
 	@ObservationIgnored private var guideRelease: DispatchWorkItem?
 	@ObservationIgnored private var gyroStick = GyroStick()
 	/// Where gyro aiming is pushing the right stick, on top of the sticks themselves
@@ -157,19 +171,14 @@ final class StreamSession {
 
 	/// Ends the stream and the GeForce NOW session. Safe to call more than once.
 	func stop() {
+		if stream != nil { NVSTDiagnosticLog.key("session end stopped") }
+		NVSTDiagnosticLog.flushInboundDiagnostics()
 		teardown()
 		cancelReconnect()
 		canReconnect = false
 		if case .ended = state {} else { state = .ended(error: nil) }
 		let launch = launch
 		Task { await launch.cancel() }
-	}
-
-	/// From the "ended" screen: a fresh launch with the latest settings
-	func playAgain() {
-		streamSettings = settings
-		launch.setRequest(Self.request(for: settings))
-		start()
 	}
 
 	private func connect(_ session: GFNSession) {
@@ -187,6 +196,7 @@ final class StreamSession {
 			microphone: s.microphone && AVAudioApplication.shared.recordPermission == .granted)
 		let stream = NVSTStream(config: config)
 		self.stream = stream
+		NVSTDiagnosticLog.key("session start")
 
 		configureRenderer()
 		renderer.resetSmoothing()
@@ -222,6 +232,13 @@ final class StreamSession {
 			self?.physicalPad = pad
 			self?.sendPad()
 		}
+		input.onKind = { [weak self] kind in
+			self?.controllerKind = kind
+			if kind != .none { self?.physicalControllerSeen = true }
+			self?.sendPad()
+		}
+		controllerKind = input.kind
+		if controllerKind != .none { physicalControllerSeen = true }
 		input.onGyroAim = { [weak self] gyro, ts in self?.gyroAimed(gyro: gyro, timestamp: ts) }
 		input.start()
 
@@ -254,6 +271,8 @@ final class StreamSession {
 	private func streamEnded(_ end: NVSTEnd, id: Int) {
 		guard id == streamID else { return }
 		log.notice("Stream ended: \(String(describing: end), privacy: .public)")
+		NVSTDiagnosticLog.key("session end \(String(describing: end))")
+		NVSTDiagnosticLog.flushInboundDiagnostics()
 		let wasPlaying = state == .streaming
 		teardown()
 		switch end {
@@ -346,6 +365,13 @@ final class StreamSession {
 		audio.stop()
 		stream?.stop()
 		stream = nil
+		lastLoggedInputRoute = nil
+		lastLoggedControllerSupport = nil
+		lastLoggedVirtualMerge = nil
+		lastLoggedVirtualInput = nil
+		lastLoggedMergedInput = nil
+		mergedInputGate = NVSTInputLogGate()
+		virtualInputGate = NVSTInputLogGate()
 		input.feedback.reset()
 		UIApplication.shared.isIdleTimerDisabled = false
 	}
@@ -354,6 +380,17 @@ final class StreamSession {
 
 	/// Applies new settings. Resolution, frame rate, bitrate and codec are fixed for a session
 	/// (the stream menu doesn't offer them), so those keep coming from `streamSettings`.
+	func refreshInputRoute() {
+		sendPad()
+	}
+
+	/// Mid-session Virtual controls change. A connected physical controller keeps the device; the flag is used on the next unplug.
+	func setVirtualControlsChosen(_ chosen: Bool) {
+		guard chosen != virtualControlsChosen else { return }
+		virtualControlsChosen = chosen
+		sendPad()
+	}
+
 	func apply(_ new: StreamSettings) {
 		settings = new
 		input.gyroAimEnabled = new.gyroAim != .off
@@ -365,6 +402,7 @@ final class StreamSession {
 		input.feedback.phoneHapticsScale = new.phoneHaptics.scale
 		input.feedback.controllerVibrationScale = new.controllerVibration.scale
 		input.feedback.controllerRumbleRate = new.controllerRumbleRate
+		sendPad()
 		renderer?.setDisplayMode(new.displayMode)
 		configureRenderer()
 	}
@@ -447,7 +485,12 @@ final class StreamSession {
 	private func sendPad() {
 		guard let stream else { return }
 		guard !inputHeld else {
-			stream.send(NVSTGamepad())
+			let route = inputRoute()
+			logControllerSupport(route: route, virtualActive: false, virtualMergedIntoPhysicalSample: false)
+			logMergedInput(NVSTGamepad(), route: route, held: true)
+			NVSTDiagnosticLog.noteInputMerge()
+			stream.send(NVSTGamepad(), route: route)
+			logInputRouteIfChanged(route, stream: stream)
 			return
 		}
 		var pad = physicalPad
@@ -461,7 +504,66 @@ final class StreamSession {
 			pad.rightX = Int16(clamping: Int(pad.rightX) + Int((gyroStickPosition.x * 32767).rounded()))
 			pad.rightY = Int16(clamping: Int(pad.rightY) + Int((gyroStickPosition.y * 32767).rounded()))
 		}
-		stream.send(pad)
+		let route = inputRoute()
+		let virtualActive = virtualPad.buttons != 0 || virtualPad.leftTrigger != 0 || virtualPad.rightTrigger != 0
+			|| virtualPad.leftStick != nil || virtualPad.rightStick != nil
+		let virtualMergedIntoPhysicalSample = controllerKind != .none && virtualActive
+		logControllerSupport(route: route, virtualActive: virtualActive, virtualMergedIntoPhysicalSample: virtualMergedIntoPhysicalSample)
+		logMergedInput(pad, route: route, held: false)
+		NVSTDiagnosticLog.noteInputMerge()
+		stream.send(pad, route: route)
+		logInputRouteIfChanged(route, stream: stream)
+	}
+
+	/// Logs after `send`, so `sentAs` is the route submitted for this sample rather than the previous one.
+	private func logInputRouteIfChanged(_ route: NVSTInputRoute, stream: NVSTStream) {
+		guard lastLoggedInputRoute != route else { return }
+		let routeLog = "input route requested \(String(describing: route)) kind=\(String(describing: self.controllerKind)) layout=\(self.settings.virtualLayout.rawValue) virtualVisible=\(self.virtualControlsVisible) physical=\(self.controllerKind == .dualSense ? "dualSense" : (self.controllerKind == .dualShock4 ? "dualShock4" : "none")) sentAs=\(stream.sentAsRoute())"
+		log.notice("\(routeLog, privacy: .public)")
+		NVSTDiagnosticLog.rememberKey(routeLog)
+		lastLoggedInputRoute = route
+	}
+
+	/// Records the merged pad handed to the stream. Logging only: `sendPad` still sends the same sample.
+	private func logMergedInput(_ pad: NVSTGamepad, route: NVSTInputRoute, held: Bool) {
+		let gyroX = Int((gyroStickPosition.x * 32767).rounded())
+		let gyroY = Int((gyroStickPosition.y * 32767).rounded())
+		let line = "input merged held=\(held ? "yes" : "no") requested=\(String(describing: route)) physical \(physicalPad.diagnosticSummary()) virtualButtons=0x\(String(format: "%04x", virtualPad.buttons)) virtualLeftTrigger=\(virtualPad.leftTrigger) virtualRightTrigger=\(virtualPad.rightTrigger) virtualLeftStick=\(virtualPad.leftStick.map { "\($0.x),\($0.y)" } ?? "none") virtualRightStick=\(virtualPad.rightStick.map { "\($0.x),\($0.y)" } ?? "none") gyroRightX=\(gyroX) gyroRightY=\(gyroY) merged \(pad.diagnosticSummary())"
+		let discrete = "held=\(held) requested=\(String(describing: route)) buttons=\(pad.buttons) touchpad=\(pad.touchpadPressed) virtualButtons=\(virtualPad.buttons)"
+		guard mergedInputGate.shouldLog(discrete: discrete, line: line) else { return }
+		lastLoggedMergedInput = line
+		log.notice("\(line, privacy: .public) \(NVSTDiagnosticLog.monoStamp(), privacy: .public)")
+	}
+
+	/// Records controller support state. Logging only: routing still uses `inputRoute()`.
+	private func logControllerSupport(route: NVSTInputRoute, virtualActive: Bool, virtualMergedIntoPhysicalSample: Bool) {
+		let hidRequested = route == .dualSense || route == .dualShock4 || route == .physicalDualSense
+		let physicalConnected = controllerKind != .none
+		let support = "kind=\(String(describing: controllerKind)) layout=\(settings.virtualLayout.rawValue) virtualVisible=\(virtualControlsVisible) requested=\(String(describing: route)) virtualInputContributing=\(virtualActive) physicalConnected=\(physicalConnected) virtualMergedIntoPhysicalSample=\(virtualMergedIntoPhysicalSample) mergePathAlwaysCombinesVirtual=yes inputHeld=\(inputHeld)"
+		if lastLoggedControllerSupport != support {
+			log.notice("controller support \(support, privacy: .public)")
+			lastLoggedControllerSupport = support
+		}
+		let merge = "virtualMergedIntoPhysicalSample=\(virtualMergedIntoPhysicalSample) physicalKind=\(String(describing: controllerKind)) virtualInputContributing=\(virtualActive) physicalConnected=\(physicalConnected) requested=\(String(describing: route)) hidRequested=\(hidRequested) virtualMergedIntoPhysicalHidRequest=\(virtualMergedIntoPhysicalSample && hidRequested) mergePathAlwaysCombinesVirtual=yes"
+		if lastLoggedVirtualMerge != merge {
+			log.notice("virtual merge \(merge, privacy: .public)")
+			lastLoggedVirtualMerge = merge
+		}
+	}
+
+	/// Physical PlayStation pads use HID. A physical Xbox, Backbone, MFi or unknown pad stays on XInput
+	/// even when the virtual layout is PlayStation. With no physical pad, the PlayStation layout
+	/// requests DualSense even while the on-screen controls are hidden. The seat capability then chooses DualSense, DualShock 4, or Xbox.
+	private func inputRoute() -> NVSTInputRoute {
+		switch controllerKind {
+		case .dualSense: return .physicalDualSense
+		case .dualShock4: return .dualShock4
+		case .other: return .xinput
+		case .none:
+			guard virtualControlsChosen else { return .none }
+			if settings.virtualLayout == .playStation { return .dualSense }
+			return .xinput
+		}
 	}
 
 	private func gyroAimed(gyro: SIMD3<Float>, timestamp: UInt32) {
@@ -491,6 +593,18 @@ final class StreamSession {
 	}
 
 	func setVirtualPad(_ pad: VirtualPadState) {
+		var virtualPadSample = NVSTGamepad()
+		virtualPadSample.buttons = pad.buttons
+		virtualPadSample.leftTrigger = pad.leftTrigger
+		virtualPadSample.rightTrigger = pad.rightTrigger
+		if let stick = pad.leftStick { (virtualPadSample.leftX, virtualPadSample.leftY) = (stick.x, stick.y) }
+		if let stick = pad.rightStick { (virtualPadSample.rightX, virtualPadSample.rightY) = (stick.x, stick.y) }
+		let line = "input received source=virtual \(virtualPadSample.diagnosticSummary()) leftStickPresent=\(pad.leftStick == nil ? "no" : "yes") rightStickPresent=\(pad.rightStick == nil ? "no" : "yes")"
+		let discrete = "buttons=\(virtualPadSample.buttons) leftStickPresent=\(pad.leftStick == nil ? "no" : "yes") rightStickPresent=\(pad.rightStick == nil ? "no" : "yes")"
+		if virtualInputGate.shouldLog(discrete: discrete, line: line) {
+			lastLoggedVirtualInput = line
+			log.notice("\(line, privacy: .public) \(NVSTDiagnosticLog.monoStamp(), privacy: .public)")
+		}
 		virtualPad = pad
 		sendPad()
 	}

@@ -78,7 +78,11 @@ public struct NvstHapticEvent: Equatable, Sendable {
                 guard let value = try? reader.u16LE() else { break }
                 duration = value
             }
-            guard index < 4 else { continue }
+            // iPlayNow: slots above 3 are still ignored. The drop is logged only.
+            guard index < 4 else {
+                NVSTDiagnosticLog.keyOnly("rumble 0x010b drop reason=slotOutOfRange slot=\(index)")
+                continue
+            }
             events.append(NvstHapticEvent(gamepadIndex: index, leftMotor: left, rightMotor: right, durationMilliseconds: duration))
         }
         return events

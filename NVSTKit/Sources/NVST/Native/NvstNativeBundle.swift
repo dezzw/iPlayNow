@@ -81,6 +81,8 @@ public final class NvstNativeBundle: @unchecked Sendable {
     public var onSeatStats: (@Sendable (NvstSeatStats) -> Void)?
     public var onSeatTermination: (@Sendable (NvstSeatTermination) -> Void)?
     public var onHapticEvents: (@Sendable ([NvstHapticEvent]) -> Void)?
+    /// iPlayNow: seat HID output reports (rumble and similar) for a passed-through controller.
+    public var onHidOutput: (@Sendable (NvstHidPassthrough.Report) -> Void)?
     public var onHdrMode: (@Sendable (NvstHdrModeNotification) -> Void)?
     /// The seat's live session-limit timer (`0x0103`), parsed from the same JSON the vendor client reads.
     public var onSessionLimitUpdate: (@Sendable (StreamSessionLimitUpdate) -> Void)?
@@ -142,6 +144,16 @@ public final class NvstNativeBundle: @unchecked Sendable {
     private var isClosed = false
     private var lastChannelOpenError: String?
     private var hasLoggedChannelOpens = false
+    /// iPlayNow: diagnostic arrival tracking. Not read by rumble or input routing.
+    private var inboundMessageId: UInt64 = 0
+    private var inboundArrivalNs: UInt64 = 0
+    private var inboundStream: UInt16 = 0
+    private var inboundHasHaptic = false
+    private var inboundHasHidOutput = false
+    private var lastHapticMessageId: UInt64?
+    private var lastHapticArrivalNs: UInt64?
+    private var lastHidMessageId: UInt64?
+    private var lastHidArrivalNs: UInt64?
     private struct ControlStat { var sent: UInt32 = 0; var failed: UInt32 = 0; var bytes: UInt64 = 0 }
     private let controlStatsLock = NSLock()
     private var controlStats: [UInt16: ControlStat] = [:]
@@ -489,12 +501,26 @@ public final class NvstNativeBundle: @unchecked Sendable {
     // MARK: - Inbound
 
     private func handleInbound(_ message: NvstSctpAssociation.InboundMessage) {
+        // iPlayNow: one inbound SCTP message can carry both rumble paths. Record the message
+        // before dispatch so the logs can say whether they arrived together. This does not
+        // change which callback runs.
+        inboundMessageId &+= 1
+        inboundArrivalNs = DispatchTime.now().uptimeNanoseconds
+        inboundStream = message.streamID
         if let version = NvstRemoteInput.protocolVersion(in: message.payload), inputProtocolVersion == nil {
             inputProtocolVersion = version
             logger?("NVST native bundle input protocol version \(version)")
+            // iPlayNow: timestamp only. Activation order is unchanged.
+            NVSTDiagnosticLog.notice("hid timing event=inputProtocol version=\(version) \(NVSTDiagnosticLog.monoStamp())")
             onInputProtocolNegotiated?(version)
         }
         let (commands, _) = NvstControlCommand.parse(message.payload)
+        // iPlayNow: count inbound commands. The summary is logging only.
+        for command in commands { NVSTDiagnosticLog.noteInboundCommand(Self.inboundCommandLabel(command)) }
+        // iPlayNow: scan first so both rumble sources in this message log sameMessageAsOther=yes.
+        // The first command is otherwise compared with the other source from an earlier message.
+        inboundHasHaptic = commands.contains { NvstHapticEvent.parse($0) != nil }
+        inboundHasHidOutput = commands.contains { NvstHidPassthrough.parseOutputReport($0) != nil }
         for command in commands { dispatch(command) }
     }
 
@@ -509,9 +535,52 @@ public final class NvstNativeBundle: @unchecked Sendable {
             onSeatStats?(stats)
             return
         }
+        if command.code == .hapticEvent {
+            // iPlayNow: raw bytes before the haptic parser. Playback is unchanged.
+            Self.logHapticRaw(command.payload)
+        }
         if let haptics = NvstHapticEvent.parse(command) {
+            // iPlayNow: log arrival only. Playback stays in the existing haptic callback.
+            if haptics.isEmpty {
+                NVSTDiagnosticLog.keyOnly("rumble 0x010b drop reason=parseFailure length=\(command.payload.count)")
+            }
+            for event in haptics {
+                let duration = event.durationMilliseconds.map(String.init) ?? "none"
+                NVSTDiagnosticLog.noteHapticArrival("rumble 0x010b arrival slot=\(event.gamepadIndex) left=\(event.leftMotor) right=\(event.rightMotor) duration=\(duration)")
+            }
+            logRumbleArrival(kind: "haptic-0x010b", detail: haptics.map(\.summary).joined(separator: ";"))
             if !haptics.isEmpty { onHapticEvents?(haptics) }
+            else { NVSTDiagnosticLog.keyOnly("rumble 0x010b drop reason=noRecordsDispatched") }
             return
+        }
+        // iPlayNow: HID output shares command 0x206 with other remote-input events.
+        // Log the report before dispatch. Parsing is unchanged.
+        if Self.isHidOutputCandidate(command) {
+            Self.logHidOutputArrival(command)
+        }
+        if let hid = NvstHidPassthrough.parseOutputReport(command) {
+            let reportId = hid.data.first.map { String(format: "0x%02x", $0) } ?? "none"
+            logRumbleArrival(kind: "hid-output", detail: "deviceId=\(hid.deviceId) reportType=\(hid.reportType) reportId=\(reportId) length=\(hid.data.count)")
+            if onHidOutput == nil {
+                NVSTDiagnosticLog.keyOnly("hid output drop reason=handlerUnset deviceId=\(hid.deviceId) reportType=\(hid.reportType) length=\(hid.data.count)")
+            }
+            onHidOutput?(hid)
+            return
+        }
+        if Self.isHidOutputCandidate(command) {
+            NVSTDiagnosticLog.keyOnly("hid output drop reason=parseFailure length=\(command.payload.count) head=\(NVSTDiagnosticLog.hexPrefix(command.payload))")
+        }
+        // iPlayNow: log the host answer to a HID device change. This does not change routing.
+        if let change = NvstHidPassthrough.ChangeResponse.parse(command) {
+            NVSTDiagnosticLog.notice("hid change ack event=0x1a deviceId=\(change.deviceId) status=\(change.status) field=\(change.field) requestId=\(change.requestId) \(NVSTDiagnosticLog.monoStamp())")
+        }
+        // iPlayNow: a 0x206 payload that starts as a HID event but does not parse is logged and
+        // then left on the existing fall-through path. The drop reason is recorded above.
+        if command.code == .remoteInput, command.payload.count >= 4 {
+            var reader = NvstByteReader(command.payload)
+            if let type = try? reader.u32LE(), type == NvstHidPassthrough.Report.eventType {
+                NVSTDiagnosticLog.notice("hid output unparsed length=\(command.payload.count) message=\(inboundMessageId)")
+            }
         }
         if let hdrMode = NvstHdrModeNotification.parse(command) {
             onHdrMode?(hdrMode)
@@ -526,6 +595,87 @@ public final class NvstNativeBundle: @unchecked Sendable {
         }
         guard let cursor = NvstRemoteCursor.from(command) else { return }
         onRemoteCursor?(cursor)
+    }
+
+    /// iPlayNow: command code, plus the 0x0206 subtype when the payload has one.
+    private static func inboundCommandLabel(_ command: NvstControlCommand) -> String {
+        let code = String(format: "0x%04x", command.code.rawValue)
+        guard command.code == .remoteInput, command.payload.count >= 4 else { return code }
+        var reader = NvstByteReader(command.payload)
+        guard let subtype = try? reader.u32LE() else { return code }
+        return "\(code)/0x\(String(subtype, radix: 16))"
+    }
+
+    /// iPlayNow: kind, declared length, actual length and the full payload, before parsing.
+    private static func logHapticRaw(_ payload: Data) {
+        var kind = "none"
+        var declared = "none"
+        if payload.count >= 4 {
+            var reader = NvstByteReader(payload)
+            if let value = try? reader.u16LE() { kind = String(value) }
+            if let value = try? reader.u16LE() { declared = String(value) }
+        }
+        NVSTDiagnosticLog.noteHapticRaw(kind: kind, declared: declared, actual: payload.count, hex: NVSTDiagnosticLog.hexBytes(payload))
+    }
+
+    /// iPlayNow: a remote-input payload whose first word is the HID report event type.
+    private static func isHidOutputCandidate(_ command: NvstControlCommand) -> Bool {
+        guard command.code == .remoteInput, command.payload.count >= 4 else { return false }
+        var reader = NvstByteReader(command.payload)
+        return (try? reader.u32LE()) == NvstHidPassthrough.Report.eventType
+    }
+
+    /// iPlayNow: raw HID output bytes, logged before parse and dispatch.
+    private static func logHidOutputArrival(_ command: NvstControlCommand) {
+        let payload = command.payload
+        var deviceId = "none"
+        var kind = "none"
+        var reportType = "none"
+        var report = Data()
+        if payload.count >= 7 {
+            deviceId = String(payload[payload.startIndex + 4])
+            kind = String(payload[payload.startIndex + 5])
+            reportType = String(payload[payload.startIndex + 6])
+            report = Data(payload.dropFirst(7))
+        }
+        let reportId = report.first.map { String($0) } ?? "none"
+        NVSTDiagnosticLog.noteHidArrival("hid output arrival reportId=\(reportId) length=\(report.count) payloadLength=\(payload.count) deviceId=\(deviceId) kind=\(kind) reportType=\(reportType) head=\(NVSTDiagnosticLog.hexPrefix(report))")
+    }
+
+    /// iPlayNow: records when a rumble source arrived and how it lines up with the other source.
+    /// The time difference is logged only. It is not used to choose which rumble plays.
+    private func logRumbleArrival(kind: String, detail: String) {
+        let otherInThisMessage = kind == "haptic-0x010b" ? inboundHasHidOutput : inboundHasHaptic
+        let otherId: UInt64?
+        let otherNs: UInt64?
+        if kind == "haptic-0x010b" {
+            otherId = lastHidMessageId
+            otherNs = lastHidArrivalNs
+            lastHapticMessageId = inboundMessageId
+            lastHapticArrivalNs = inboundArrivalNs
+        } else {
+            otherId = lastHapticMessageId
+            otherNs = lastHapticArrivalNs
+            lastHidMessageId = inboundMessageId
+            lastHidArrivalNs = inboundArrivalNs
+        }
+        let sameMessage: String
+        let delta: String
+        if otherInThisMessage {
+            sameMessage = "yes"
+            delta = "0ns"
+        } else if let otherId, let otherNs {
+            sameMessage = otherId == inboundMessageId ? "yes" : "no"
+            let diff = inboundArrivalNs >= otherNs ? inboundArrivalNs - otherNs : otherNs - inboundArrivalNs
+            delta = "\(diff)ns"
+        } else {
+            sameMessage = "unknown"
+            delta = "none"
+        }
+        // iPlayNow: split the arrival stamp so Share diagnostics does not treat t=<nanoseconds>ns as base64.
+        let arrivalSec = inboundArrivalNs / 1_000_000_000
+        let arrivalNano = inboundArrivalNs % 1_000_000_000
+        NVSTDiagnosticLog.notice("rumble arrival kind=\(kind) tSec=\(arrivalSec) tNano=\(String(format: "%09llu", arrivalNano)) message=\(inboundMessageId) stream=\(inboundStream) sameMessageAsOther=\(sameMessage) deltaFromOther=\(delta) \(detail)")
     }
 
     private func handleChannelOpened(_ stream: UInt16) {

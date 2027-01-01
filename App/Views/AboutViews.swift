@@ -20,6 +20,13 @@ enum AppInfo {
 		(info?["IPlayNowSourceRef"] as? String).flatMap { $0.isEmpty || $0.hasPrefix("$(") ? nil : $0 } ?? "main"
 	}
 
+	/// Full commit written by the build. `unknown` when git was unavailable.
+	static var builtCommit: String {
+		let sha = BuiltCommit.sha
+		guard sha.count == 40 else { return "unknown" }
+		return BuiltCommit.dirty ? "\(sha) dirty" : sha
+	}
+
 	static var sourceURL: URL { repository.appending(path: "tree/\(sourceRef)") }
 }
 

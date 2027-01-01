@@ -73,6 +73,14 @@ public struct NvstGamepadPacket: Equatable, Sendable {
         }
         return bitmap == 0 ? connectedBitmap : bitmap
     }
+
+    /// iPlayNow: the XInput bitmap for exactly these slots, including zero when every slot has
+    /// moved to HID. `connectedBitmap(for:)` keeps the older empty-means-pad-0 default.
+    public static func xinputBitmap(for indices: some Sequence<Int>) -> UInt16 {
+        indices.filter { (0..<4).contains($0) }.reduce(into: UInt16(0)) { bitmap, index in
+            bitmap |= UInt16(1 << index) | UInt16(1 << (index + 8))
+        }
+    }
     static let buttonsOffset = 12
     static let triggersOffset = 14
     static let leftStickXOffset = 16

@@ -1,4 +1,5 @@
 import GameController
+import NVSTKit
 import UIKit
 
 /// A plain-text report people can attach to a GitHub issue: app, phone and screen details,
@@ -14,8 +15,14 @@ struct DiagnosticsReport {
 
 	func writeFile() async throws -> URL {
 		let summary = await MainActor.run { Self.summary(settings: settings, membership: membership, provider: provider) }
+		let keyLogs = Self.keyLogLines()
 		let logs = Self.logLines()
-		let text = redact(summary + "\n\n== Log since the app was opened ==\n" + logs.joined(separator: "\n") + "\n")
+		var text = redact(summary + "\n\n== Key diagnostics ==\n" + keyLogs.joined(separator: "\n") + "\n\n== Log since the app was opened ==\n" + logs.joined(separator: "\n") + "\n")
+		// The commit SHA is 40 hex characters, which the redactor would replace. Insert it after redaction.
+		// Replace only the header line, not a later log line that happens to contain the same placeholder.
+		if let range = text.range(of: "Built commit: pending") {
+			text.replaceSubrange(range, with: "Built commit: \(AppInfo.builtCommit)")
+		}
 
 		let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))
 		let url = FileManager.default.temporaryDirectory.appendingPathComponent("iPlayNow-diagnostics-\(stamp).txt")
@@ -40,12 +47,13 @@ struct DiagnosticsReport {
 		return """
 		== iPlayNow diagnostics ==
 		App: \(AppInfo.version), source \(AppInfo.sourceRef)
+		Built commit: pending
 		iOS: \(UIDevice.current.systemVersion)
 		Model: \(DeviceLayout.modelIdentifier)
-		Scene screen: \(size(sceneScreen?.bounds.size))pt, \(size(sceneScreen?.nativeBounds.size))px, scale \(sceneScreen?.scale ?? 0), native scale \(sceneScreen?.nativeScale ?? 0), max \(sceneScreen?.maximumFramesPerSecond ?? 0) Hz, EDR headroom \(sceneScreen?.potentialEDRHeadroom ?? 0)
+		Scene screen: \(size(sceneScreen?.bounds.size))pt, \(size(sceneScreen?.nativeBounds.size))px, scale \(Self.shortScale(sceneScreen?.scale)), native scale \(Self.shortScale(sceneScreen?.nativeScale)), max \(sceneScreen?.maximumFramesPerSecond ?? 0) Hz, EDR headroom \(Self.shortScale(sceneScreen?.potentialEDRHeadroom))
 		\(geometrySummary)
 		Window: \(size(window))pt
-		Trait size classes: horizontal \(sizeClass(horizontalClass)), vertical \(sizeClass(verticalClass)), display scale \(DeviceLayout.displayScale(in: scene))
+		Trait size classes: horizontal \(sizeClass(horizontalClass)), vertical \(sizeClass(verticalClass)), display scale \(Self.shortScale(DeviceLayout.displayScale(in: scene)))
 		\(hingeLine)Foldable: \(DeviceLayout.isFoldable), inner screen: \(DeviceLayout.isInnerScreen(in: scene))
 		Controllers: \(controllers.isEmpty ? "none" : controllers.joined(separator: ", "))
 		GeForce NOW: \(membership ?? "not signed in")\(provider.map { " via \($0)" } ?? "")
@@ -54,12 +62,33 @@ struct DiagnosticsReport {
 		"""
 	}
 
-	/// From the app's own copy of its log (AppLog): the system log can't be read back in
-	/// App Store and TestFlight builds
-	private static func logLines() -> [String] {
-		AppLogBuffer.shared.snapshot().map { line in
-			"\(line.date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second().secondFraction(.fractional(3)))) [\(line.category)] \(line.level.rawValue) \(line.text)"
+	/// From the app's own copy of its log (AppLog) and NVSTKit's diagnostic buffer: the system
+	/// log can't be read back in App Store and TestFlight builds
+	/// Session, route, rumble and error lines. Kept apart from the input log so they survive a long session.
+	private static func keyLogLines() -> [String] {
+		NVSTDiagnosticLog.keySnapshot().map { line in
+			"\(stamp(line.date)) [key] \(line.text)"
 		}
+	}
+
+	private static func logLines() -> [String] {
+		let app = AppLogBuffer.shared.snapshot().map { line in
+			(line.date, "\(stamp(line.date)) [\(line.category)] \(line.level.rawValue) \(line.text)")
+		}
+		// key() stores the same line in both buffers. The key section already prints those lines.
+		var keyLines = NVSTDiagnosticLog.keySnapshot()
+		let nvst = NVSTDiagnosticLog.snapshot().compactMap { line -> (Date, String)? in
+			if let index = keyLines.firstIndex(where: { $0.date == line.date && $0.text == line.text }) {
+				keyLines.remove(at: index)
+				return nil
+			}
+			return (line.date, "\(stamp(line.date)) [rumble-diag] notice \(line.text)")
+		}
+		return (app + nvst).sorted { $0.0 < $1.0 }.map(\.1)
+	}
+
+	private static func stamp(_ date: Date) -> String {
+		date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second().secondFraction(.fractional(3)))
 	}
 
 	// MARK: - Redaction
@@ -73,10 +102,12 @@ struct DiagnosticsReport {
 		(#"\b\d{1,3}(\.\d{1,3}){3}\b"#, "<ip>"),
 		// Session, client and device ids
 		(#"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b"#, "<id>"),
-		// Keys, device hashes and other long hex
-		(#"\b[0-9A-Fa-f]{12,}\b"#, "<hex>"),
-		// Other base64 blobs (a digit is required so long words survive)
-		(#"(?=[A-Za-z+/]*\d)[A-Za-z0-9+/]{16,}={0,2}"#, "<base64>"),
+		// Base64 runs before hex, so a mixed token is removed whole. A letter and a digit are
+		// both required, which leaves a pure decimal fraction such as 2.4600000381469727 readable.
+		(#"(?=[A-Za-z0-9+/]*[A-Za-z])(?=[A-Za-z0-9+/]*\d)[A-Za-z0-9+/]{16,}={0,2}"#, "<base64>"),
+		// Keys, device hashes and other long hex. A pure decimal fraction stays readable, but a
+		// hex run after a dot is still removed when it contains a hex letter.
+		(#"(?:(?<![0-9A-Fa-f.])[0-9A-Fa-f]{12,}|(?<=\.)(?=[0-9A-Fa-f]*[A-Fa-f])[0-9A-Fa-f]{12,})(?![0-9A-Fa-f])"#, "<hex>"),
 	]
 
 	private func redact(_ text: String) -> String {
@@ -96,6 +127,12 @@ struct DiagnosticsReport {
 	private static func size(_ size: CGSize?) -> String {
 		guard let size else { return "?" }
 		return "\(Int(size.width))x\(Int(size.height))"
+	}
+
+	/// Two decimal places, so a scale is not a long digit run the redactor could treat as hex.
+	private static func shortScale(_ value: CGFloat?) -> String {
+		guard let value else { return "0" }
+		return String(format: "%.2f", Double(value))
 	}
 
 	private static func orientation(_ orientation: UIInterfaceOrientation?) -> String {

@@ -19,7 +19,10 @@ struct DiagnosticsReport {
 		let logs = Self.logLines()
 		var text = redact(summary + "\n\n== Key diagnostics ==\n" + keyLogs.joined(separator: "\n") + "\n\n== Log since the app was opened ==\n" + logs.joined(separator: "\n") + "\n")
 		// The commit SHA is 40 hex characters, which the redactor would replace. Insert it after redaction.
-		text = text.replacingOccurrences(of: "Built commit: pending", with: "Built commit: \(AppInfo.builtCommit)")
+		// Replace only the header line, not a later log line that happens to contain the same placeholder.
+		if let range = text.range(of: "Built commit: pending") {
+			text.replaceSubrange(range, with: "Built commit: \(AppInfo.builtCommit)")
+		}
 
 		let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))
 		let url = FileManager.default.temporaryDirectory.appendingPathComponent("iPlayNow-diagnostics-\(stamp).txt")

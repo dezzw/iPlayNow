@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Writes the commit this build came from. A missing git binary or a tree that is
-# not a repository leaves the value unknown, and the build still succeeds.
+# Writes the commit this build came from into an untracked file. A missing git
+# binary or a tree that is not a repository leaves the value unknown, and the
+# build still succeeds.
 set -u
 
 ROOT="${SRCROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
-OUT="$ROOT/App/Generated/BuiltCommit.swift"
+OUT="$ROOT/DerivedSources/BuiltCommit.swift"
 mkdir -p "$(dirname "$OUT")"
 
 sha=unknown
@@ -13,7 +14,7 @@ if command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-t
 	found="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
 	if [[ "$found" =~ ^[0-9a-f]{40}$ ]]; then
 		sha="$found"
-		if [ -n "$(git -C "$ROOT" status --porcelain -- . ':(exclude)App/Generated/BuiltCommit.swift' 2>/dev/null || true)" ]; then
+		if [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null || true)" ]; then
 			dirty=true
 		fi
 	fi

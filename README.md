@@ -73,6 +73,7 @@ git clone https://github.com/reefbarman/iPlayNow.git
 cd iPlayNow
 scripts/prepare-frameworks.sh                            # -> Frameworks/OpenSSL and usrsctp xcframeworks
 cp Config/Local.xcconfig.example Config/Local.xcconfig  # set your team ID and a bundle ID
+scripts/write-built-commit.sh                           # -> DerivedSources/BuiltCommit.swift (not in git)
 xcodegen generate                                       # -> iPlayNow.xcodeproj
 open iPlayNow.xcodeproj                                 # run on your phone
 ```

@@ -19,6 +19,9 @@ targets:
     platform: iOS
     sources:
       - App
+      # Written by scripts/write-built-commit.sh. Gitignored, so a build does not dirty the tree.
+      - path: DerivedSources
+        optional: true
     dependencies:
       - target: NVSTKit
     # Signing team and bundle ID live in Config/Local.xcconfig (see Config/Signing.xcconfig)
@@ -47,7 +50,10 @@ targets:
       - name: Write built commit
         shell: /bin/bash
         script: "\"${SRCROOT}/scripts/write-built-commit.sh\""
+        # Always rerun: the SHA and dirty flag can change without any declared input changing.
         basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/DerivedSources/BuiltCommit.swift
     info:
       path: App/Info.plist
       properties:

@@ -152,9 +152,8 @@ struct StreamView: View {
 			revealFGButton()
 			askAboutHomeButtonOnce()
 		}
-		.onChange(of: settingsStore.settings.virtualControls) { _, mode in
-			sessionControlsMode = nil
-			session?.setVirtualControlsChosen(mode != .never)
+		.onChange(of: settingsStore.settings.virtualControls) { _, _ in
+			useSavedVirtualControlsSetting()
 		}
 		.onChange(of: phone.isHot) { _, hot in
 			if hot, settings.fps > 30 { flashHeatWarning() }
@@ -356,6 +355,12 @@ struct StreamView: View {
 	/// Used to map controller motion to the screen
 	private var interfaceOrientation: UIInterfaceOrientation? {
 		DeviceLayout.interfaceOrientation(in: AppDelegate.orientationWindowScene())
+	}
+
+	/// Clears a mid-session override and applies the saved Virtual controls choice to the current session.
+	private func useSavedVirtualControlsSetting() {
+		sessionControlsMode = nil
+		session?.setVirtualControlsChosen(settingsStore.settings.virtualControls != .never)
 	}
 
 	/// Play again and Try again start a new session, so the no-controller prompt can run again.
@@ -1009,7 +1014,7 @@ struct StreamView: View {
 
 	private var sessionControlsRows: [GamepadRow] {
 		guard sessionControlsOverride != nil else { return [] }
-		return [GamepadRow(id: "sessionControls", confirmLabel: "Reset", activate: { sessionControlsMode = nil })]
+		return [GamepadRow(id: "sessionControls", confirmLabel: "Reset", activate: { useSavedVirtualControlsSetting() })]
 	}
 
 	private var micMenuRows: [GamepadRow] {
@@ -1086,10 +1091,7 @@ struct StreamView: View {
 				if let sessionControlsOverride {
 					Section {
 						LabeledContent("Virtual controls this session", value: sessionControlsOverride.label)
-						Button("Use saved virtual controls setting") {
-							sessionControlsMode = nil
-							session?.setVirtualControlsChosen(settingsStore.settings.virtualControls != .never)
-						}
+						Button("Use saved virtual controls setting") { useSavedVirtualControlsSetting() }
 							.gamepadRow("sessionControls")
 					}
 				}

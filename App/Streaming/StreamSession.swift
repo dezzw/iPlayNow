@@ -165,7 +165,6 @@ final class StreamSession {
 		teardown()
 		cancelReconnect()
 		canReconnect = false
-		physicalControllerSeen = false
 		state = .launching
 		launch.start()
 	}
@@ -180,13 +179,6 @@ final class StreamSession {
 		if case .ended = state {} else { state = .ended(error: nil) }
 		let launch = launch
 		Task { await launch.cancel() }
-	}
-
-	/// From the "ended" screen: a fresh launch with the latest settings
-	func playAgain() {
-		streamSettings = settings
-		launch.setRequest(Self.request(for: settings))
-		start()
 	}
 
 	private func connect(_ session: GFNSession) {
